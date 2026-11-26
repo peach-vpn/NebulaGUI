@@ -109,9 +109,9 @@ end
 
 --// ---------------- THEMES ----------------
 local Themes = {
-    Purple  = { Accent=Color3.fromRGB(145,112,255), Accent2=Color3.fromRGB(197,181,255), Bg=Color3.fromRGB(13,14,21), Sec=Color3.fromRGB(22,24,34), Text=Color3.fromRGB(237,238,246) },
-    Ocean   = { Accent=Color3.fromRGB(75,174,245),  Accent2=Color3.fromRGB(153,218,255), Bg=Color3.fromRGB(12,17,24), Sec=Color3.fromRGB(20,29,39), Text=Color3.fromRGB(232,241,248) },
-    Crimson = { Accent=Color3.fromRGB(239,100,130), Accent2=Color3.fromRGB(255,174,190), Bg=Color3.fromRGB(20,14,19), Sec=Color3.fromRGB(34,23,30), Text=Color3.fromRGB(248,235,239) },
+    Purple  = { Accent=Color3.fromRGB(91,224,190), Accent2=Color3.fromRGB(166,250,226), Bg=Color3.fromRGB(9,13,19), Sec=Color3.fromRGB(18,27,37), Text=Color3.fromRGB(235,244,249) },
+    Ocean   = { Accent=Color3.fromRGB(83,171,255),  Accent2=Color3.fromRGB(169,215,255), Bg=Color3.fromRGB(9,14,22), Sec=Color3.fromRGB(18,27,39), Text=Color3.fromRGB(232,241,250) },
+    Crimson = { Accent=Color3.fromRGB(255,125,151), Accent2=Color3.fromRGB(255,190,204), Bg=Color3.fromRGB(16,12,19), Sec=Color3.fromRGB(29,21,32), Text=Color3.fromRGB(248,237,244) },
 }
 local CurrentTheme = "Purple"
 local T = Themes[CurrentTheme]
@@ -182,32 +182,33 @@ local GUI = Create("ScreenGui", {
 })
 bind(GUI.Destroying:Connect(disconnectAll))
 
--- Original AD launcher badge: same identity and same 58x58 footprint.
+-- Compact floating AD launcher.
 local AD = Create("TextButton", {
-    Size=UDim2.fromOffset(58,58), Position=UDim2.new(0,18,0.5,-29),
-    BackgroundColor3=T.Bg, Text="AD", TextColor3=T.Accent, TextSize=19,
+    Size=UDim2.fromOffset(36,36), Position=UDim2.new(0,14,0.5,-18),
+    BackgroundColor3=T.Sec, Text="AD", TextColor3=T.Accent, TextSize=12,
     Font=Enum.Font.GothamBlack, AutoButtonColor=false, Parent=GUI
 })
 Corner(AD, UDim.new(1,0))
-local ADStroke = Stroke(AD, T.Accent, 1.5, 0.08)
+local ADStroke = Stroke(AD, T.Accent, 1.2, 0.12)
 
--- Compact premium shell. The original 320x370 dimensions are preserved.
+-- NEBULA / NOVA shell. Fixed 320x370 footprint retained.
 local Main = Create("Frame", {
     Size=UDim2.fromOffset(320,370), Position=UDim2.new(0.5,-160,0.5,-185),
     BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
 })
-Corner(Main, UDim.new(0,12))
-local MainStroke = Stroke(Main, T.Accent, 1.15, 0.38)
+Corner(Main, UDim.new(0,16))
+local MainGradient = Create("UIGradient", { Color=ColorSequence.new(Color3.fromRGB(14,23,32), Color3.fromRGB(8,12,18)), Rotation=135, Parent=Main })
+local MainStroke = Stroke(Main, T.Accent, 1.1, 0.58)
 local MainScale = Create("UIScale", { Scale=1, Parent=Main })
 
 local Header = Create("Frame", {
-    Size=UDim2.new(1,0,0,48), BackgroundColor3=T.Sec,
+    Size=UDim2.new(1,0,0,56), BackgroundColor3=Color3.fromRGB(16,25,35),
     BorderSizePixel=0, Parent=Main
 })
-Corner(Header, UDim.new(0,12))
+Corner(Header, UDim.new(0,16))
 
 local HeaderMark = Create("TextLabel", {
-    Size=UDim2.fromOffset(27,27), Position=UDim2.fromOffset(10,10),
+    Size=UDim2.fromOffset(30,30), Position=UDim2.fromOffset(11,12),
     BackgroundColor3=T.Accent, Text="AD", TextColor3=Color3.fromRGB(255,255,255),
     TextSize=9, Font=Enum.Font.GothamBlack, Parent=Header
 })
@@ -215,26 +216,26 @@ Corner(HeaderMark, UDim.new(0,8))
 local HeaderMarkStroke = Stroke(HeaderMark, T.Accent2, 1, 0.55)
 
 local HeaderAccent = Create("Frame", {
-    Size=UDim2.new(1,-18,0,2), Position=UDim2.new(0,9,1,-2),
+    Size=UDim2.new(1,-24,0,2), Position=UDim2.new(0,12,1,-2),
     BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=Header
 })
 Corner(HeaderAccent, UDim.new(1,0))
 
 local Title = Create("TextLabel", {
-    Size=UDim2.new(1,-112,0,20), Position=UDim2.fromOffset(45,5),
+    Size=UDim2.new(1,-112,0,22), Position=UDim2.fromOffset(51,8),
     BackgroundTransparency=1, Text="AD v5.5", TextColor3=T.Text,
     TextSize=15, Font=Enum.Font.GothamBlack,
     TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 local SubTitle = Create("TextLabel", {
-    Size=UDim2.new(1,-112,0,13), Position=UDim2.fromOffset(46,27),
+    Size=UDim2.new(1,-112,0,13), Position=UDim2.fromOffset(52,31),
     BackgroundTransparency=1, Text="CONTROL CENTER  /  MOBILE",
     TextColor3=Color3.fromRGB(142,148,166), TextSize=8,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 
 local Back = Create("TextButton", {
-    Size=UDim2.fromOffset(26,25), Position=UDim2.new(1,-61,0,11),
+    Size=UDim2.fromOffset(27,27), Position=UDim2.new(1,-63,0,14),
     BackgroundColor3=T.Bg, Text="‹", TextColor3=T.Text, TextSize=19,
     Font=Enum.Font.GothamBold, Visible=false, AutoButtonColor=false, Parent=Header
 })
@@ -242,7 +243,7 @@ Corner(Back, UDim.new(0,7))
 local BackStroke = Stroke(Back, T.Accent, 1, 0.72)
 
 local Close = Create("TextButton", {
-    Size=UDim2.fromOffset(26,25), Position=UDim2.new(1,-31,0,11),
+    Size=UDim2.fromOffset(27,27), Position=UDim2.new(1,-32,0,14),
     BackgroundColor3=T.Bg, Text="×", TextColor3=T.Text, TextSize=17,
     Font=Enum.Font.Gotham, AutoButtonColor=false, Parent=Header
 })
@@ -250,18 +251,18 @@ Corner(Close, UDim.new(0,7))
 local CloseStroke = Stroke(Close, T.Accent, 1, 0.72)
 
 local Content = Create("ScrollingFrame", {
-    Size=UDim2.new(1,-14,1,-58), Position=UDim2.fromOffset(7,53),
+    Size=UDim2.new(1,-18,1,-68), Position=UDim2.fromOffset(9,63),
     BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=2,
     ScrollBarImageColor3=T.Accent, ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
     ElasticBehavior=Enum.ElasticBehavior.Always, Parent=Main
 })
 Create("UIPadding", {
-    PaddingLeft=UDim.new(0,3), PaddingRight=UDim.new(0,3),
-    PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,10), Parent=Content
+    PaddingLeft=UDim.new(0,4), PaddingRight=UDim.new(0,4),
+    PaddingTop=UDim.new(0,5), PaddingBottom=UDim.new(0,12), Parent=Content
 })
 Create("UIListLayout", {
-    Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content
+    Padding=UDim.new(0,8), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content
 })
 
 --// ---------------- COMPONENTS ----------------
@@ -273,7 +274,7 @@ end
 
 local function Section(txt)
     local s = Create("TextLabel", {
-        Size=UDim2.new(1,0,0,20), BackgroundTransparency=1, Text=string.upper(txt),
+        Size=UDim2.new(1,0,0,22), BackgroundTransparency=1, Text=string.upper(txt),
         TextColor3=T.Accent2, TextSize=9, Font=Enum.Font.GothamBlack,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=Content
     })
@@ -296,13 +297,13 @@ end
 
 local function Info(txt)
     local i = Create("TextLabel", {
-        Size=UDim2.new(1,0,0,36), BackgroundColor3=T.Sec,
+        Size=UDim2.new(1,0,0,42), BackgroundColor3=T.Sec,
         Text=txt, TextWrapped=true, TextColor3=T.Text,
         TextSize=10, Font=Enum.Font.GothamMedium,
         TextXAlignment=Enum.TextXAlignment.Left,
         TextYAlignment=Enum.TextYAlignment.Center, Parent=Content
     })
-    Corner(i, UDim.new(0,8))
+    Corner(i, UDim.new(0,11))
     local outline = Stroke(i, T.Accent, 1, 0.88)
     Create("UIPadding", {
         PaddingLeft=UDim.new(0,13), PaddingRight=UDim.new(0,8), Parent=i
@@ -321,16 +322,16 @@ end
 
 local function Button(txt, cb)
     local b = Create("TextButton", {
-        Size=UDim2.new(1,0,0,39), BackgroundColor3=T.Sec,
+        Size=UDim2.new(1,0,0,44), BackgroundColor3=Color3.fromRGB(17,27,37),
         Text="", AutoButtonColor=false, Parent=Content
     })
-    Corner(b, UDim.new(0,9))
+    Corner(b, UDim.new(0,11))
     local outline = Stroke(b, T.Accent, 1, 0.94)
     local icon = Create("Frame", {
-        Size=UDim2.fromOffset(25,25), Position=UDim2.fromOffset(7,7),
+        Size=UDim2.fromOffset(28,28), Position=UDim2.fromOffset(8,8),
         BackgroundColor3=T.Bg, BorderSizePixel=0, Parent=b
     })
-    Corner(icon, UDim.new(0,8))
+    Corner(icon, UDim.new(0,9))
 
     local low = string.lower(txt)
     local glyphText = "•"
@@ -354,13 +355,13 @@ local function Button(txt, cb)
         Font=Enum.Font.GothamBlack, Parent=icon
     })
     local label = Create("TextLabel", {
-        Size=UDim2.new(1,-66,1,0), Position=UDim2.fromOffset(43,0),
+        Size=UDim2.new(1,-66,1,0), Position=UDim2.fromOffset(46,0),
         BackgroundTransparency=1, Text=txt, TextColor3=T.Text,
-        TextSize=12, Font=Enum.Font.GothamSemibold,
+        TextSize=12, Font=Enum.Font.GothamBold,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=b
     })
     local arrow = Create("TextLabel", {
-        Size=UDim2.fromOffset(20,39), Position=UDim2.new(1,-25,0,0),
+        Size=UDim2.fromOffset(20,44), Position=UDim2.new(1,-25,0,0),
         BackgroundTransparency=1, Text="›", TextColor3=T.Accent,
         TextSize=19, Font=Enum.Font.GothamBold, Parent=b
     })
@@ -397,10 +398,10 @@ end
 local function Toggle(txt, initial, cb)
     local state = { v = initial }
     local b = Create("TextButton", {
-        Size=UDim2.new(1,0,0,34), BackgroundColor3=T.Sec,
+        Size=UDim2.new(1,0,0,38), BackgroundColor3=Color3.fromRGB(17,27,37),
         Text="", AutoButtonColor=false, Parent=Content
     })
-    Corner(b, UDim.new(0,8))
+    Corner(b, UDim.new(0,10))
     local outline = Stroke(b, T.Accent, 1, 0.95)
     local lbl = Create("TextLabel", {
         Size=UDim2.new(1,-62,1,0), Position=UDim2.fromOffset(10,0),
@@ -409,13 +410,13 @@ local function Toggle(txt, initial, cb)
         TextXAlignment=Enum.TextXAlignment.Left, Parent=b
     })
     local sw = Create("Frame", {
-        Size=UDim2.fromOffset(38,20), Position=UDim2.new(1,-47,0.5,-10),
+        Size=UDim2.fromOffset(40,22), Position=UDim2.new(1,-49,0.5,-11),
         BackgroundColor3=Color3.fromRGB(48,51,63), BorderSizePixel=0, Parent=b
     })
     Corner(sw, UDim.new(1,0))
     local swStroke = Stroke(sw, T.Accent, 1, 0.72)
     local dot = Create("Frame", {
-        Size=UDim2.fromOffset(14,14), Position=UDim2.fromOffset(3,3),
+        Size=UDim2.fromOffset(16,16), Position=UDim2.fromOffset(3,3),
         BackgroundColor3=Color3.fromRGB(238,240,248), BorderSizePixel=0, Parent=sw
     })
     Corner(dot, UDim.new(1,0))
@@ -457,9 +458,9 @@ end
 
 local function Number(txt, initial, min, max, cb)
     local f = Create("Frame", {
-        Size=UDim2.new(1,0,0,36), BackgroundColor3=T.Sec, Parent=Content
+        Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Content
     })
-    Corner(f, UDim.new(0,8))
+    Corner(f, UDim.new(0,10))
     local outline = Stroke(f, T.Accent, 1, 0.95)
     local lbl = Create("TextLabel", {
         Size=UDim2.new(1,-84,1,0), Position=UDim2.fromOffset(10,0),
@@ -500,9 +501,9 @@ end
 
 local function Slider(txt, initial, min, max, cb)
     local frame = Create("Frame", {
-        Size=UDim2.new(1,0,0,50), BackgroundColor3=T.Sec, Parent=Content
+        Size=UDim2.new(1,0,0,54), BackgroundColor3=T.Sec, Parent=Content
     })
-    Corner(frame, UDim.new(0,8))
+    Corner(frame, UDim.new(0,10))
     local frameStroke = Stroke(frame, T.Accent, 1, 0.95)
     local lbl = Create("TextLabel", {
         Size=UDim2.new(0.62,-10,0,19), Position=UDim2.fromOffset(10,3),
@@ -1137,7 +1138,7 @@ end
 
 --// ---------------- PAGES ----------------
 local function MainPage()
-    Clear(); Title.Text = "AD v5.5"; Back.Visible = false
+    Clear(); Title.Text = "NEBULA"; Back.Visible = false
     Info("AD CONTROL  •  READY")
     Section(L("sec_main"))
     Button(L("btn_aim"),      function() AimPage() end)
