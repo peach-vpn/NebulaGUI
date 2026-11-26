@@ -281,6 +281,7 @@ local function Section(txt)
         TextColor3=T.Accent2, TextSize=10, Font=Enum.Font.GothamBlack,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=Content
     })
+    Create("UIPadding", { PaddingLeft=UDim.new(0,10), Parent=s })
     local marker = Create("Frame", {
         Size=UDim2.fromOffset(3,11), Position=UDim2.fromOffset(1,5),
         BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=s
@@ -333,9 +334,24 @@ local function Button(txt, cb)
         BackgroundColor3=T.Bg, BorderSizePixel=0, Parent=b
     })
     Corner(icon, UDim.new(0,7))
+    local low = string.lower(txt)
+    local glyphText = "•"
+    if string.find(low,"aim",1,true) or string.find(low,"аим",1,true) then
+        glyphText = "A"
+    elseif string.find(low,"esp",1,true) then
+        glyphText = "E"
+    elseif string.find(low,"visual",1,true) or string.find(low,"визуал",1,true) then
+        glyphText = "V"
+    elseif string.find(low,"fly",1,true) or string.find(low,"полёт",1,true) then
+        glyphText = "F"
+    elseif string.find(low,"misc",1,true) or string.find(low,"разное",1,true) then
+        glyphText = "M"
+    elseif string.find(low,"settings",1,true) or string.find(low,"настрой",1,true) then
+        glyphText = "S"
+    end
     local glyph = Create("TextLabel", {
         Size=UDim2.fromScale(1,1), BackgroundTransparency=1,
-        Text="✦", TextColor3=T.Accent2, TextSize=12,
+        Text=glyphText, TextColor3=T.Accent2, TextSize=11,
         Font=Enum.Font.GothamBlack, Parent=icon
     })
     local label = Create("TextLabel", {
