@@ -1,5 +1,5 @@
 --========================================================--
---   NEBULA ULTRA UI — visual refresh; gameplay logic preserved --
+--   NEBULA UI — refreshed visual identity; gameplay logic preserved --
 --========================================================--
 
 if _G.__AD_CLEANUP then pcall(_G.__AD_CLEANUP) _G.__AD_CLEANUP = nil end
@@ -109,7 +109,7 @@ end
 
 --// ---------------- THEMES ----------------
 local Themes = {
-    Purple  = { Accent=Color3.fromRGB(91,224,190), Accent2=Color3.fromRGB(166,250,226), Bg=Color3.fromRGB(9,13,19), Sec=Color3.fromRGB(18,27,37), Text=Color3.fromRGB(235,244,249) },
+    Purple  = { Accent=Color3.fromRGB(157,112,255), Accent2=Color3.fromRGB(205,181,255), Bg=Color3.fromRGB(10,10,19), Sec=Color3.fromRGB(22,20,36), Text=Color3.fromRGB(242,239,252) },
     Ocean   = { Accent=Color3.fromRGB(83,171,255),  Accent2=Color3.fromRGB(169,215,255), Bg=Color3.fromRGB(9,14,22), Sec=Color3.fromRGB(18,27,39), Text=Color3.fromRGB(232,241,250) },
     Crimson = { Accent=Color3.fromRGB(255,125,151), Accent2=Color3.fromRGB(255,190,204), Bg=Color3.fromRGB(16,12,19), Sec=Color3.fromRGB(29,21,32), Text=Color3.fromRGB(248,237,244) },
 }
@@ -185,13 +185,13 @@ bind(GUI.Destroying:Connect(disconnectAll))
 -- Compact floating AD launcher.
 local AD = Create("TextButton", {
     Size=UDim2.fromOffset(36,36), Position=UDim2.new(0,14,0.5,-18),
-    BackgroundColor3=T.Sec, Text="AD", TextColor3=T.Accent, TextSize=12,
+    BackgroundColor3=T.Sec, Text="NB", TextColor3=T.Accent, TextSize=12,
     Font=Enum.Font.GothamBlack, AutoButtonColor=false, Parent=GUI
 })
 Corner(AD, UDim.new(1,0))
 local ADStroke = Stroke(AD, T.Accent, 1.2, 0.12)
 
--- NEBULA / NOVA shell. Fixed 320x370 footprint retained.
+-- NEBULA shell. Fixed 320x370 footprint retained.
 local Main = Create("Frame", {
     Size=UDim2.fromOffset(320,370), Position=UDim2.new(0.5,-160,0.5,-185),
     BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
@@ -209,7 +209,7 @@ Corner(Header, UDim.new(0,16))
 
 local HeaderMark = Create("TextLabel", {
     Size=UDim2.fromOffset(30,30), Position=UDim2.fromOffset(11,12),
-    BackgroundColor3=T.Accent, Text="AD", TextColor3=Color3.fromRGB(255,255,255),
+    BackgroundColor3=T.Accent, Text="N", TextColor3=Color3.fromRGB(255,255,255),
     TextSize=9, Font=Enum.Font.GothamBlack, Parent=Header
 })
 Corner(HeaderMark, UDim.new(0,8))
@@ -223,13 +223,13 @@ Corner(HeaderAccent, UDim.new(1,0))
 
 local Title = Create("TextLabel", {
     Size=UDim2.new(1,-112,0,22), Position=UDim2.fromOffset(51,8),
-    BackgroundTransparency=1, Text="AD v5.5", TextColor3=T.Text,
+    BackgroundTransparency=1, Text="NEBULA", TextColor3=T.Text,
     TextSize=15, Font=Enum.Font.GothamBlack,
     TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 local SubTitle = Create("TextLabel", {
     Size=UDim2.new(1,-112,0,13), Position=UDim2.fromOffset(52,31),
-    BackgroundTransparency=1, Text="CONTROL CENTER  /  MOBILE",
+    BackgroundTransparency=1, Text="NEBULA CONTROL  /  MOBILE",
     TextColor3=Color3.fromRGB(142,148,166), TextSize=8,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
@@ -931,7 +931,7 @@ end
 --// ---------------- VISUALS ----------------
 local fpsLabel = Create("TextLabel", { Size=UDim2.fromOffset(120,20), Position=UDim2.new(0,10,0,10), BackgroundTransparency=1, Text="FPS: --", TextColor3=Color3.fromRGB(0,255,0), TextSize=14, Font=Enum.Font.Code, TextXAlignment=Enum.TextXAlignment.Left, Visible=false, Parent=GUI })
 local pingLabel = Create("TextLabel", { Size=UDim2.fromOffset(120,20), Position=UDim2.new(0,10,0,30), BackgroundTransparency=1, Text="Ping: -- ms", TextColor3=Color3.fromRGB(255,255,0), TextSize=14, Font=Enum.Font.Code, TextXAlignment=Enum.TextXAlignment.Left, Visible=false, Parent=GUI })
-local watermarkLabel = Create("TextLabel", { Size=UDim2.fromOffset(200,20), Position=UDim2.new(1,-210,0,10), BackgroundTransparency=1, Text="NEBULA ULTRA  |  Delta", TextColor3=Color3.fromRGB(200,200,255), TextSize=14, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Visible=false, Parent=GUI })
+local watermarkLabel = Create("TextLabel", { Size=UDim2.fromOffset(200,20), Position=UDim2.new(1,-210,0,10), BackgroundTransparency=1, Text="NEBULA  |  CONTROL PANEL", TextColor3=Color3.fromRGB(200,200,255), TextSize=14, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Visible=false, Parent=GUI })
 
 task.spawn(function()
     while GUI and GUI.Parent do
@@ -1139,7 +1139,7 @@ end
 --// ---------------- PAGES ----------------
 local function MainPage()
     Clear(); Title.Text = "NEBULA"; Back.Visible = false
-    Info("AD CONTROL  •  READY")
+    Info("NEBULA CONTROL  •  READY")
     Section(L("sec_main"))
     Button(L("btn_aim"),      function() AimPage() end)
     Button(L("btn_esp"),      function() ESPPage() end)
@@ -1307,4 +1307,4 @@ end
 
 UpdateFOV()
 MainPage()
-print("[AD v5.5] redesigned interface loaded")
+print("[NEBULA] interface loaded")
