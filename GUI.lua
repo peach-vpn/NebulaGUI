@@ -1,5 +1,5 @@
 --========================================================--
---   AD v5.5 — Fly fix + AIM always Head + WallCheck       --
+--   NEBULA ULTRA UI — visual refresh; gameplay logic preserved --
 --========================================================--
 
 if _G.__AD_CLEANUP then pcall(_G.__AD_CLEANUP) _G.__AD_CLEANUP = nil end
@@ -183,27 +183,30 @@ local GUI = Create("ScreenGui", {
 bind(GUI.Destroying:Connect(disconnectAll))
 
 local AD = Create("TextButton", {
-    Size=UDim2.fromOffset(52,52), Position=UDim2.new(0,15,0.5,-26),
-    BackgroundColor3=T.Bg, Text="AD", TextColor3=T.Accent, TextSize=17,
+    Size=UDim2.fromOffset(58,58), Position=UDim2.new(0,18,0.5,-29),
+    BackgroundColor3=T.Bg, Text="N", TextColor3=Color3.fromRGB(255,255,255), TextSize=23,
     Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=GUI
 })
 Corner(AD, UDim.new(1,0))
-local ADStroke = Stroke(AD, T.Accent, 2)
+local ADGradient = Create("UIGradient", { Color=ColorSequence.new({ColorSequenceKeypoint.new(0, T.Accent), ColorSequenceKeypoint.new(1, T.Accent2)}), Rotation=35, Parent=AD })
+local ADStroke = Stroke(AD, T.Accent2, 2)
 
 local Main = Create("Frame", {
-    Size=UDim2.fromOffset(320,370), Position=UDim2.new(0.5,-160,0.5,-185),
+    Size=UDim2.fromOffset(350,420), Position=UDim2.new(0.5,-175,0.5,-210),
     BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
 })
-Corner(Main, UDim.new(0,12))
-local MainStroke = Stroke(Main, T.Accent, 1.5, 0.3)
+Corner(Main, UDim.new(0,16))
+local MainGradient = Create("UIGradient", { Color=ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(12,13,24)), ColorSequenceKeypoint.new(1, Color3.fromRGB(20,14,36))}), Rotation=90, Parent=Main })
+local MainStroke = Stroke(Main, T.Accent2, 1.8, 0.12)
 local MainScale = Create("UIScale", { Scale = 1, Parent = Main })
 
-local Header = Create("Frame", { Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main })
-Corner(Header, UDim.new(0,12))
+local Header = Create("Frame", { Size=UDim2.new(1,0,0,44), BackgroundColor3=T.Sec, Parent=Main })
+Corner(Header, UDim.new(0,16))
+local HeaderGradient = Create("UIGradient", { Color=ColorSequence.new({ColorSequenceKeypoint.new(0, T.Accent), ColorSequenceKeypoint.new(1, T.Accent2)}), Rotation=0, Parent=Header })
 
 local Title = Create("TextLabel", {
-    Size=UDim2.new(1,-80,1,0), Position=UDim2.fromOffset(12,0),
-    BackgroundTransparency=1, Text="AD v5.5", TextColor3=T.Accent, TextSize=16,
+    Size=UDim2.new(1,-80,1,0), Position=UDim2.fromOffset(15,0),
+    BackgroundTransparency=1, Text="NEBULA  /  ULTRA", TextColor3=Color3.fromRGB(255,255,255), TextSize=17,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 
@@ -222,7 +225,7 @@ local Close = Create("TextButton", {
 Corner(Close, UDim.new(0,6))
 
 local Content = Create("ScrollingFrame", {
-    Size=UDim2.new(1,-10,1,-50), Position=UDim2.fromOffset(5,45),
+    Size=UDim2.new(1,-10,1,-54), Position=UDim2.fromOffset(5,49),
     BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=2,
     ScrollBarImageColor3=T.Accent, ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
@@ -713,7 +716,7 @@ end
 --// ---------------- VISUALS ----------------
 local fpsLabel = Create("TextLabel", { Size=UDim2.fromOffset(120,20), Position=UDim2.new(0,10,0,10), BackgroundTransparency=1, Text="FPS: --", TextColor3=Color3.fromRGB(0,255,0), TextSize=14, Font=Enum.Font.Code, TextXAlignment=Enum.TextXAlignment.Left, Visible=false, Parent=GUI })
 local pingLabel = Create("TextLabel", { Size=UDim2.fromOffset(120,20), Position=UDim2.new(0,10,0,30), BackgroundTransparency=1, Text="Ping: -- ms", TextColor3=Color3.fromRGB(255,255,0), TextSize=14, Font=Enum.Font.Code, TextXAlignment=Enum.TextXAlignment.Left, Visible=false, Parent=GUI })
-local watermarkLabel = Create("TextLabel", { Size=UDim2.fromOffset(200,20), Position=UDim2.new(1,-210,0,10), BackgroundTransparency=1, Text="AD v5.5 | Delta", TextColor3=Color3.fromRGB(200,200,255), TextSize=14, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Visible=false, Parent=GUI })
+local watermarkLabel = Create("TextLabel", { Size=UDim2.fromOffset(200,20), Position=UDim2.new(1,-210,0,10), BackgroundTransparency=1, Text="NEBULA ULTRA  |  Delta", TextColor3=Color3.fromRGB(200,200,255), TextSize=14, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Visible=false, Parent=GUI })
 
 task.spawn(function()
     while GUI and GUI.Parent do
@@ -920,7 +923,7 @@ end
 
 --// ---------------- PAGES ----------------
 local function MainPage()
-    Clear(); Title.Text = "AD v5.5"; Back.Visible = false
+    Clear(); Title.Text = "NEBULA  /  ULTRA"; Back.Visible = false
     Section(L("sec_main"))
     Button(L("btn_aim"),      function() AimPage() end)
     Button(L("btn_esp"),      function() ESPPage() end)
@@ -1088,4 +1091,4 @@ end
 
 UpdateFOV()
 MainPage()
-print("[AD v5.5] loaded — fly fix + always head + wallcheck back")
+print("[NEBULA ULTRA] visual interface loaded")
