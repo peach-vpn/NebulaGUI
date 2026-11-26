@@ -109,9 +109,9 @@ end
 
 --// ---------------- THEMES ----------------
 local Themes = {
-    Purple  = { Accent=Color3.fromRGB(135,80,255),  Accent2=Color3.fromRGB(180,130,255), Bg=Color3.fromRGB(14,14,20),  Sec=Color3.fromRGB(23,23,31), Text=Color3.fromRGB(230,230,235) },
-    Ocean   = { Accent=Color3.fromRGB(0,170,255),   Accent2=Color3.fromRGB(90,200,255),  Bg=Color3.fromRGB(10,16,24),  Sec=Color3.fromRGB(18,26,36), Text=Color3.fromRGB(225,240,250) },
-    Crimson = { Accent=Color3.fromRGB(255,60,90),   Accent2=Color3.fromRGB(255,120,140), Bg=Color3.fromRGB(22,12,16),  Sec=Color3.fromRGB(32,18,22), Text=Color3.fromRGB(250,225,230) },
+    Purple  = { Accent=Color3.fromRGB(145,112,255), Accent2=Color3.fromRGB(197,181,255), Bg=Color3.fromRGB(13,14,21), Sec=Color3.fromRGB(22,24,34), Text=Color3.fromRGB(237,238,246) },
+    Ocean   = { Accent=Color3.fromRGB(75,174,245),  Accent2=Color3.fromRGB(153,218,255), Bg=Color3.fromRGB(12,17,24), Sec=Color3.fromRGB(20,29,39), Text=Color3.fromRGB(232,241,248) },
+    Crimson = { Accent=Color3.fromRGB(239,100,130), Accent2=Color3.fromRGB(255,174,190), Bg=Color3.fromRGB(20,14,19), Sec=Color3.fromRGB(34,23,30), Text=Color3.fromRGB(248,235,239) },
 }
 local CurrentTheme = "Purple"
 local T = Themes[CurrentTheme]
@@ -182,7 +182,7 @@ local GUI = Create("ScreenGui", {
 })
 bind(GUI.Destroying:Connect(disconnectAll))
 
--- Original AD launcher badge restored.
+-- Original AD launcher badge: same identity and same 58x58 footprint.
 local AD = Create("TextButton", {
     Size=UDim2.fromOffset(58,58), Position=UDim2.new(0,18,0.5,-29),
     BackgroundColor3=T.Bg, Text="AD", TextColor3=T.Accent, TextSize=19,
@@ -191,54 +191,50 @@ local AD = Create("TextButton", {
 Corner(AD, UDim.new(1,0))
 local ADStroke = Stroke(AD, T.Accent, 1.5, 0.08)
 
--- The panel retains the original 320x370 dimensions.
+-- Compact premium shell. The original 320x370 dimensions are preserved.
 local Main = Create("Frame", {
     Size=UDim2.fromOffset(320,370), Position=UDim2.new(0.5,-160,0.5,-185),
     BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
 })
-Corner(Main, UDim.new(0,14))
-local MainGradient = Create("UIGradient", {
-    Color=ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(12,14,24)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(21,17,34))
-    }),
-    Rotation=90, Parent=Main
-})
-local MainStroke = Stroke(Main, T.Accent, 1.2, 0.22)
+Corner(Main, UDim.new(0,12))
+local MainStroke = Stroke(Main, T.Accent, 1.15, 0.38)
 local MainScale = Create("UIScale", { Scale=1, Parent=Main })
 
 local Header = Create("Frame", {
-    Size=UDim2.new(1,0,0,48), BackgroundColor3=T.Sec, BorderSizePixel=0, Parent=Main
+    Size=UDim2.new(1,0,0,48), BackgroundColor3=T.Sec,
+    BorderSizePixel=0, Parent=Main
 })
-Corner(Header, UDim.new(0,14))
-local HeaderGradient = Create("UIGradient", {
-    Color=ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(27,25,42)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(17,20,32))
-    }),
-    Rotation=0, Parent=Header
+Corner(Header, UDim.new(0,12))
+
+local HeaderMark = Create("TextLabel", {
+    Size=UDim2.fromOffset(27,27), Position=UDim2.fromOffset(10,10),
+    BackgroundColor3=T.Accent, Text="AD", TextColor3=Color3.fromRGB(255,255,255),
+    TextSize=9, Font=Enum.Font.GothamBlack, Parent=Header
 })
+Corner(HeaderMark, UDim.new(0,8))
+local HeaderMarkStroke = Stroke(HeaderMark, T.Accent2, 1, 0.55)
+
 local HeaderAccent = Create("Frame", {
-    Size=UDim2.new(1,-22,0,2), Position=UDim2.new(0,11,1,-2),
+    Size=UDim2.new(1,-18,0,2), Position=UDim2.new(0,9,1,-2),
     BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=Header
 })
 Corner(HeaderAccent, UDim.new(1,0))
 
 local Title = Create("TextLabel", {
-    Size=UDim2.new(1,-95,0,22), Position=UDim2.fromOffset(13,5),
-    BackgroundTransparency=1, Text="AD v5.5", TextColor3=Color3.fromRGB(248,248,255),
+    Size=UDim2.new(1,-112,0,20), Position=UDim2.fromOffset(45,5),
+    BackgroundTransparency=1, Text="AD v5.5", TextColor3=T.Text,
     TextSize=15, Font=Enum.Font.GothamBlack,
     TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 local SubTitle = Create("TextLabel", {
-    Size=UDim2.new(1,-95,0,13), Position=UDim2.fromOffset(14,27),
+    Size=UDim2.new(1,-112,0,13), Position=UDim2.fromOffset(46,27),
     BackgroundTransparency=1, Text="CONTROL CENTER  /  MOBILE",
-    TextColor3=Color3.fromRGB(145,149,170), TextSize=8,
+    TextColor3=Color3.fromRGB(142,148,166), TextSize=8,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 
 local Back = Create("TextButton", {
-    Size=UDim2.fromOffset(26,24), Position=UDim2.new(1,-61,0,12),
+    Size=UDim2.fromOffset(26,25), Position=UDim2.new(1,-61,0,11),
     BackgroundColor3=T.Bg, Text="‹", TextColor3=T.Text, TextSize=19,
     Font=Enum.Font.GothamBold, Visible=false, AutoButtonColor=false, Parent=Header
 })
@@ -246,7 +242,7 @@ Corner(Back, UDim.new(0,7))
 local BackStroke = Stroke(Back, T.Accent, 1, 0.72)
 
 local Close = Create("TextButton", {
-    Size=UDim2.fromOffset(26,24), Position=UDim2.new(1,-31,0,12),
+    Size=UDim2.fromOffset(26,25), Position=UDim2.new(1,-31,0,11),
     BackgroundColor3=T.Bg, Text="×", TextColor3=T.Text, TextSize=17,
     Font=Enum.Font.Gotham, AutoButtonColor=false, Parent=Header
 })
@@ -254,7 +250,7 @@ Corner(Close, UDim.new(0,7))
 local CloseStroke = Stroke(Close, T.Accent, 1, 0.72)
 
 local Content = Create("ScrollingFrame", {
-    Size=UDim2.new(1,-12,1,-58), Position=UDim2.fromOffset(6,53),
+    Size=UDim2.new(1,-14,1,-58), Position=UDim2.fromOffset(7,53),
     BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=2,
     ScrollBarImageColor3=T.Accent, ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
@@ -262,10 +258,10 @@ local Content = Create("ScrollingFrame", {
 })
 Create("UIPadding", {
     PaddingLeft=UDim.new(0,3), PaddingRight=UDim.new(0,3),
-    PaddingBottom=UDim.new(0,9), Parent=Content
+    PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,10), Parent=Content
 })
 Create("UIListLayout", {
-    Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content
+    Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content
 })
 
 --// ---------------- COMPONENTS ----------------
@@ -277,19 +273,19 @@ end
 
 local function Section(txt)
     local s = Create("TextLabel", {
-        Size=UDim2.new(1,0,0,23), BackgroundTransparency=1, Text=txt,
-        TextColor3=T.Accent2, TextSize=10, Font=Enum.Font.GothamBlack,
+        Size=UDim2.new(1,0,0,20), BackgroundTransparency=1, Text=string.upper(txt),
+        TextColor3=T.Accent2, TextSize=9, Font=Enum.Font.GothamBlack,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=Content
     })
     Create("UIPadding", { PaddingLeft=UDim.new(0,10), Parent=s })
     local marker = Create("Frame", {
-        Size=UDim2.fromOffset(3,11), Position=UDim2.fromOffset(1,5),
+        Size=UDim2.fromOffset(3,10), Position=UDim2.fromOffset(1,5),
         BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=s
     })
     Corner(marker, UDim.new(1,0))
     local line = Create("Frame", {
-        Size=UDim2.new(1,-94,0,1), Position=UDim2.new(0,88,0,17),
-        BackgroundColor3=T.Accent, BackgroundTransparency=0.78,
+        Size=UDim2.new(1,-94,0,1), Position=UDim2.new(0,88,0,15),
+        BackgroundColor3=T.Accent, BackgroundTransparency=0.84,
         BorderSizePixel=0, Parent=s
     })
     reg(s, "TextColor3", "Accent2")
@@ -300,40 +296,42 @@ end
 
 local function Info(txt)
     local i = Create("TextLabel", {
-        Size=UDim2.new(1,0,0,34), BackgroundColor3=T.Sec,
+        Size=UDim2.new(1,0,0,36), BackgroundColor3=T.Sec,
         Text=txt, TextWrapped=true, TextColor3=T.Text,
-        TextSize=10, Font=Enum.Font.Gotham,
+        TextSize=10, Font=Enum.Font.GothamMedium,
         TextXAlignment=Enum.TextXAlignment.Left,
         TextYAlignment=Enum.TextYAlignment.Center, Parent=Content
     })
     Corner(i, UDim.new(0,8))
-    Stroke(i, T.Accent, 1, 0.78)
+    local outline = Stroke(i, T.Accent, 1, 0.88)
     Create("UIPadding", {
-        PaddingLeft=UDim.new(0,10), PaddingRight=UDim.new(0,8), Parent=i
+        PaddingLeft=UDim.new(0,13), PaddingRight=UDim.new(0,8), Parent=i
     })
     local stripe = Create("Frame", {
-        Size=UDim2.new(0,2,1,-12), Position=UDim2.fromOffset(4,6),
+        Size=UDim2.new(0,3,1,-12), Position=UDim2.fromOffset(5,6),
         BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=i
     })
     Corner(stripe, UDim.new(1,0))
     reg(i, "BackgroundColor3", "Sec")
     reg(i, "TextColor3", "Text")
+    reg(outline, "Color", "Accent")
     reg(stripe, "BackgroundColor3", "Accent")
     return i
 end
 
 local function Button(txt, cb)
     local b = Create("TextButton", {
-        Size=UDim2.new(1,0,0,35), BackgroundColor3=T.Sec,
+        Size=UDim2.new(1,0,0,39), BackgroundColor3=T.Sec,
         Text="", AutoButtonColor=false, Parent=Content
     })
-    Corner(b, UDim.new(0,8))
-    local outline = Stroke(b, T.Accent, 1, 0.88)
+    Corner(b, UDim.new(0,9))
+    local outline = Stroke(b, T.Accent, 1, 0.94)
     local icon = Create("Frame", {
-        Size=UDim2.fromOffset(23,23), Position=UDim2.fromOffset(7,6),
+        Size=UDim2.fromOffset(25,25), Position=UDim2.fromOffset(7,7),
         BackgroundColor3=T.Bg, BorderSizePixel=0, Parent=b
     })
-    Corner(icon, UDim.new(0,7))
+    Corner(icon, UDim.new(0,8))
+
     local low = string.lower(txt)
     local glyphText = "•"
     if string.find(low,"aim",1,true) or string.find(low,"аим",1,true) then
@@ -349,22 +347,24 @@ local function Button(txt, cb)
     elseif string.find(low,"settings",1,true) or string.find(low,"настрой",1,true) then
         glyphText = "S"
     end
+
     local glyph = Create("TextLabel", {
         Size=UDim2.fromScale(1,1), BackgroundTransparency=1,
         Text=glyphText, TextColor3=T.Accent2, TextSize=11,
         Font=Enum.Font.GothamBlack, Parent=icon
     })
     local label = Create("TextLabel", {
-        Size=UDim2.new(1,-62,1,0), Position=UDim2.fromOffset(39,0),
+        Size=UDim2.new(1,-66,1,0), Position=UDim2.fromOffset(43,0),
         BackgroundTransparency=1, Text=txt, TextColor3=T.Text,
         TextSize=12, Font=Enum.Font.GothamSemibold,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=b
     })
     local arrow = Create("TextLabel", {
-        Size=UDim2.fromOffset(20,35), Position=UDim2.new(1,-25,0,0),
+        Size=UDim2.fromOffset(20,39), Position=UDim2.new(1,-25,0,0),
         BackgroundTransparency=1, Text="›", TextColor3=T.Accent,
         TextSize=19, Font=Enum.Font.GothamBold, Parent=b
     })
+
     reg(b, "BackgroundColor3", "Sec")
     reg(outline, "Color", "Accent")
     reg(icon, "BackgroundColor3", "Bg")
@@ -373,12 +373,12 @@ local function Button(txt, cb)
     reg(arrow, "TextColor3", "Accent")
 
     b.MouseEnter:Connect(function()
-        Play(b, TweenInfo.new(0.14), {BackgroundColor3=T.Sec:Lerp(T.Accent,0.13)})
-        Play(outline, TweenInfo.new(0.14), {Transparency=0.48})
+        Play(b, TweenInfo.new(0.14), {BackgroundColor3=T.Sec:Lerp(T.Accent,0.09)})
+        Play(outline, TweenInfo.new(0.14), {Transparency=0.62})
     end)
     b.MouseLeave:Connect(function()
         Play(b, TweenInfo.new(0.14), {BackgroundColor3=T.Sec})
-        Play(outline, TweenInfo.new(0.14), {Transparency=0.88})
+        Play(outline, TweenInfo.new(0.14), {Transparency=0.94})
     end)
     b.MouseButton1Click:Connect(function()
         Play(icon, TweenInfo.new(0.1), {BackgroundColor3=T.Accent})
@@ -397,54 +397,57 @@ end
 local function Toggle(txt, initial, cb)
     local state = { v = initial }
     local b = Create("TextButton", {
-        Size=UDim2.new(1,0,0,32), BackgroundColor3=T.Sec,
+        Size=UDim2.new(1,0,0,34), BackgroundColor3=T.Sec,
         Text="", AutoButtonColor=false, Parent=Content
     })
     Corner(b, UDim.new(0,8))
-    local outline = Stroke(b, T.Accent, 1, 0.9)
+    local outline = Stroke(b, T.Accent, 1, 0.95)
     local lbl = Create("TextLabel", {
-        Size=UDim2.new(1,-58,1,0), Position=UDim2.fromOffset(10,0),
+        Size=UDim2.new(1,-62,1,0), Position=UDim2.fromOffset(10,0),
         BackgroundTransparency=1, Text=txt, TextColor3=T.Text,
         TextSize=11, Font=Enum.Font.GothamMedium,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=b
     })
     local sw = Create("Frame", {
-        Size=UDim2.fromOffset(36,18), Position=UDim2.new(1,-44,0.5,-9),
+        Size=UDim2.fromOffset(38,20), Position=UDim2.new(1,-47,0.5,-10),
         BackgroundColor3=Color3.fromRGB(48,51,63), BorderSizePixel=0, Parent=b
     })
     Corner(sw, UDim.new(1,0))
+    local swStroke = Stroke(sw, T.Accent, 1, 0.72)
     local dot = Create("Frame", {
-        Size=UDim2.fromOffset(14,14), Position=UDim2.fromOffset(2,2),
-        BackgroundColor3=Color3.fromRGB(225,228,238), BorderSizePixel=0, Parent=sw
+        Size=UDim2.fromOffset(14,14), Position=UDim2.fromOffset(3,3),
+        BackgroundColor3=Color3.fromRGB(238,240,248), BorderSizePixel=0, Parent=sw
     })
     Corner(dot, UDim.new(1,0))
+
     reg(b, "BackgroundColor3", "Sec")
     reg(outline, "Color", "Accent")
     reg(lbl, "TextColor3", "Text")
+    reg(swStroke, "Color", "Accent")
 
     local function apply(instant)
         local col = state.v and T.Accent or Color3.fromRGB(48,51,63)
-        local pos = state.v and UDim2.fromOffset(20,2) or UDim2.fromOffset(2,2)
+        local pos = state.v and UDim2.fromOffset(21,3) or UDim2.fromOffset(3,3)
         if instant then
             sw.BackgroundColor3=col
             dot.Position=pos
         else
             Play(sw, TweenInfo.new(0.18), {BackgroundColor3=col})
-            Play(dot, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position=pos})
+            Play(dot, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position=pos})
         end
     end
     apply(true)
     b.MouseButton1Click:Connect(function()
         state.v = not state.v
         apply(false)
-        Play(outline, TweenInfo.new(0.12), {Transparency=0.35})
+        Play(outline, TweenInfo.new(0.12), {Transparency=0.55})
         task.delay(0.14, function()
-            if outline and outline.Parent then Play(outline, TweenInfo.new(0.18), {Transparency=0.9}) end
+            if outline and outline.Parent then Play(outline, TweenInfo.new(0.18), {Transparency=0.95}) end
         end)
         if cb then local ok, err = pcall(cb, state.v) if not ok then warn(err) end end
     end)
     b.MouseEnter:Connect(function()
-        Play(b, TweenInfo.new(0.14), {BackgroundColor3=T.Sec:Lerp(T.Accent,0.08)})
+        Play(b, TweenInfo.new(0.14), {BackgroundColor3=T.Sec:Lerp(T.Accent,0.06)})
     end)
     b.MouseLeave:Connect(function()
         Play(b, TweenInfo.new(0.14), {BackgroundColor3=T.Sec})
@@ -454,34 +457,38 @@ end
 
 local function Number(txt, initial, min, max, cb)
     local f = Create("Frame", {
-        Size=UDim2.new(1,0,0,32), BackgroundColor3=T.Sec, Parent=Content
+        Size=UDim2.new(1,0,0,36), BackgroundColor3=T.Sec, Parent=Content
     })
     Corner(f, UDim.new(0,8))
-    local outline = Stroke(f, T.Accent, 1, 0.9)
+    local outline = Stroke(f, T.Accent, 1, 0.95)
     local lbl = Create("TextLabel", {
-        Size=UDim2.new(1,-78,1,0), Position=UDim2.fromOffset(10,0),
+        Size=UDim2.new(1,-84,1,0), Position=UDim2.fromOffset(10,0),
         BackgroundTransparency=1, Text=txt, TextColor3=T.Text,
         TextSize=11, Font=Enum.Font.GothamMedium,
         TextXAlignment=Enum.TextXAlignment.Left, Parent=f
     })
     local box = Create("TextBox", {
-        Size=UDim2.fromOffset(58,22), Position=UDim2.new(1,-66,0.5,-11),
+        Size=UDim2.fromOffset(62,24), Position=UDim2.new(1,-70,0.5,-12),
         BackgroundColor3=T.Bg, Text=tostring(initial), TextColor3=T.Accent2,
         TextSize=11, Font=Enum.Font.GothamBold,
         ClearTextOnFocus=false, Parent=f
     })
     Corner(box, UDim.new(0,6))
-    Stroke(box, T.Accent, 1, 0.82)
+    local boxStroke = Stroke(box, T.Accent, 1, 0.86)
     reg(f, "BackgroundColor3", "Sec")
     reg(outline, "Color", "Accent")
     reg(lbl, "TextColor3", "Text")
     reg(box, "BackgroundColor3", "Bg")
-    reg(box, "TextColor3", "Accent")
+    reg(box, "TextColor3", "Accent2")
+    reg(boxStroke, "Color", "Accent")
+
     box.Focused:Connect(function()
-        Play(outline, TweenInfo.new(0.12), {Transparency=0.45})
+        Play(outline, TweenInfo.new(0.12), {Transparency=0.58})
+        Play(boxStroke, TweenInfo.new(0.12), {Transparency=0.35})
     end)
     box.FocusLost:Connect(function()
-        Play(outline, TweenInfo.new(0.16), {Transparency=0.9})
+        Play(outline, TweenInfo.new(0.16), {Transparency=0.95})
+        Play(boxStroke, TweenInfo.new(0.16), {Transparency=0.86})
         local n = tonumber(box.Text)
         if not n then box.Text = tostring(initial) return end
         n = math.clamp(n, min, max)
@@ -492,23 +499,50 @@ local function Number(txt, initial, min, max, cb)
 end
 
 local function Slider(txt, initial, min, max, cb)
-    local frame = Create("Frame", { Size=UDim2.new(1,0,0,48), BackgroundColor3=T.Sec, Parent=Content })
+    local frame = Create("Frame", {
+        Size=UDim2.new(1,0,0,50), BackgroundColor3=T.Sec, Parent=Content
+    })
     Corner(frame, UDim.new(0,8))
-    Stroke(frame, T.Accent, 1, 0.9)
-    local lbl = Create("TextLabel", { Size=UDim2.new(0.6,-10,0,20), Position=UDim2.fromOffset(10,3), BackgroundTransparency=1, Text=txt, TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamMedium, TextXAlignment=Enum.TextXAlignment.Left, Parent=frame })
-    local valueLabel = Create("TextLabel", { Size=UDim2.new(0.4,-10,0,20), Position=UDim2.new(0.6,0,0,3), BackgroundTransparency=1, Text=string.format("%d/%d", math.floor(initial), max), TextColor3=T.Accent, TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Parent=frame })
-    local track = Create("Frame", { Size=UDim2.new(1,-20,0,6), Position=UDim2.new(0,10,0,31), BackgroundColor3=Color3.fromRGB(40,44,54), BorderSizePixel=0, Parent=frame })
+    local frameStroke = Stroke(frame, T.Accent, 1, 0.95)
+    local lbl = Create("TextLabel", {
+        Size=UDim2.new(0.62,-10,0,19), Position=UDim2.fromOffset(10,3),
+        BackgroundTransparency=1, Text=txt, TextColor3=T.Text,
+        TextSize=11, Font=Enum.Font.GothamMedium,
+        TextXAlignment=Enum.TextXAlignment.Left, Parent=frame
+    })
+    local valueLabel = Create("TextLabel", {
+        Size=UDim2.new(0.38,-10,0,19), Position=UDim2.new(0.62,0,0,3),
+        BackgroundTransparency=1, Text=string.format("%d/%d", math.floor(initial), max),
+        TextColor3=T.Accent2, TextSize=10, Font=Enum.Font.GothamBold,
+        TextXAlignment=Enum.TextXAlignment.Right, Parent=frame
+    })
+    local track = Create("Frame", {
+        Size=UDim2.new(1,-20,0,5), Position=UDim2.new(0,10,0,33),
+        BackgroundColor3=Color3.fromRGB(43,46,59), BorderSizePixel=0, Parent=frame
+    })
     Corner(track, UDim.new(1,0))
-    local fill = Create("Frame", { Size=UDim2.new(0,0,1,0), BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=track })
+    local fill = Create("Frame", {
+        Size=UDim2.new(0,0,1,0), BackgroundColor3=T.Accent,
+        BorderSizePixel=0, Parent=track
+    })
     Corner(fill, UDim.new(1,0))
-    local knob = Create("Frame", { Size=UDim2.fromOffset(16,16), AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0,0,0.5,0), BackgroundColor3=Color3.fromRGB(240,244,255), BorderSizePixel=0, ZIndex=2, Parent=track })
+    local knob = Create("Frame", {
+        Size=UDim2.fromOffset(15,15), AnchorPoint=Vector2.new(0.5,0.5),
+        Position=UDim2.new(0,0,0.5,0), BackgroundColor3=Color3.fromRGB(242,243,250),
+        BorderSizePixel=0, ZIndex=2, Parent=track
+    })
     Corner(knob, UDim.new(1,0))
-    Create("UIStroke", { Color=T.Accent, Thickness=2, Parent=knob })
-    local hitbox = Create("TextButton", { Size=UDim2.new(1,0,0,32), Position=UDim2.new(0,0,0,-12), BackgroundTransparency=1, Text="", AutoButtonColor=false, Parent=track })
+    local knobStroke = Stroke(knob, T.Accent, 2, 0)
+    local hitbox = Create("TextButton", {
+        Size=UDim2.new(1,0,0,30), Position=UDim2.new(0,0,0,-12),
+        BackgroundTransparency=1, Text="", AutoButtonColor=false, Parent=track
+    })
     reg(frame, "BackgroundColor3", "Sec")
+    reg(frameStroke, "Color", "Accent")
     reg(lbl, "TextColor3", "Text")
-    reg(valueLabel, "TextColor3", "Accent")
+    reg(valueLabel, "TextColor3", "Accent2")
     reg(fill, "BackgroundColor3", "Accent")
+    reg(knobStroke, "Color", "Accent")
 
     local value = math.clamp(initial, min, max)
     local dragging = false
@@ -535,7 +569,7 @@ local function Slider(txt, initial, min, max, cb)
     hitbox.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
-            Play(knob, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(22,22) })
+            Play(knob, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(21,21) })
             setFromX(input.Position.X)
         end
     end)
@@ -549,7 +583,7 @@ local function Slider(txt, initial, min, max, cb)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             if dragging then
                 dragging = false
-                Play(knob, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(16,16) })
+                Play(knob, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(15,15) })
             end
         end
     end))
@@ -558,32 +592,53 @@ local function Slider(txt, initial, min, max, cb)
 end
 
 local function LanguageSelector()
-    local row = Create("Frame", { Size=UDim2.new(1,0,0,32), BackgroundColor3=T.Sec, Parent=Content })
-    Corner(row, UDim.new(0,6))
-    local left = Create("TextButton", { Size=UDim2.new(0.5,-3,1,-4), Position=UDim2.fromOffset(2,2), BackgroundColor3=(CurrentLang=="EN") and T.Accent or Color3.fromRGB(35,38,46), Text=L("set_lang_en"), TextColor3=Color3.fromRGB(240,240,250), TextSize=12, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row })
-    Corner(left, UDim.new(0,5))
-    local right = Create("TextButton", { Size=UDim2.new(0.5,-3,1,-4), Position=UDim2.new(0.5,1,0,2), BackgroundColor3=(CurrentLang=="RU") and T.Accent or Color3.fromRGB(35,38,46), Text=L("set_lang_ru"), TextColor3=Color3.fromRGB(240,240,250), TextSize=12, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row })
-    Corner(right, UDim.new(0,5))
+    local row = Create("Frame", {
+        Size=UDim2.new(1,0,0,34), BackgroundColor3=T.Sec, Parent=Content
+    })
+    Corner(row, UDim.new(0,8))
+    local left = Create("TextButton", {
+        Size=UDim2.new(0.5,-4,1,-6), Position=UDim2.fromOffset(3,3),
+        BackgroundColor3=(CurrentLang=="EN") and T.Accent or T.Bg,
+        Text=L("set_lang_en"), TextColor3=Color3.fromRGB(245,245,250),
+        TextSize=11, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row
+    })
+    Corner(left, UDim.new(0,6))
+    local right = Create("TextButton", {
+        Size=UDim2.new(0.5,-4,1,-6), Position=UDim2.new(0.5,1,0,3),
+        BackgroundColor3=(CurrentLang=="RU") and T.Accent or T.Bg,
+        Text=L("set_lang_ru"), TextColor3=Color3.fromRGB(245,245,250),
+        TextSize=11, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row
+    })
+    Corner(right, UDim.new(0,6))
     reg(row, "BackgroundColor3", "Sec")
-    left.MouseButton1Click:Connect(function() if CurrentLang ~= "EN" then CurrentLang = "EN" SettingsPage() end end)
-    right.MouseButton1Click:Connect(function() if CurrentLang ~= "RU" then CurrentLang = "RU" SettingsPage() end end)
+    left.MouseButton1Click:Connect(function()
+        if CurrentLang ~= "EN" then CurrentLang = "EN" SettingsPage() end
+    end)
+    right.MouseButton1Click:Connect(function()
+        if CurrentLang ~= "RU" then CurrentLang = "RU" SettingsPage() end
+    end)
 end
 
 local function ThemeSelector()
-    local row = Create("Frame", { Size=UDim2.new(1,0,0,44), BackgroundColor3=T.Sec, Parent=Content })
-    Corner(row, UDim.new(0,6))
-    local tlbl = Create("TextLabel", { Size=UDim2.new(1,-10,0,16), Position=UDim2.fromOffset(10,4), BackgroundTransparency=1, Text=L("set_theme_label"), TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamMedium, TextXAlignment=Enum.TextXAlignment.Left, Parent=row })
-    reg(row, "BackgroundColor3", "Sec")
-    reg(tlbl, "TextColor3", "Text")
+    local row = Create("Frame", {
+        Size=UDim2.new(1,0,0,30), BackgroundTransparency=1, Parent=Content
+    })
+    Create("UIListLayout", {
+        FillDirection=Enum.FillDirection.Horizontal, Padding=UDim.new(0,6),
+        SortOrder=Enum.SortOrder.LayoutOrder, Parent=row
+    })
 
-    local colorRow = Create("Frame", { Size=UDim2.new(1,-20,0,22), Position=UDim2.fromOffset(10,20), BackgroundTransparency=1, Parent=row })
-    Create("UIListLayout", { FillDirection=Enum.FillDirection.Horizontal, Padding=UDim.new(0,8), SortOrder=Enum.SortOrder.LayoutOrder, Parent=colorRow })
-
+    local labels = { Purple="VIOLET", Ocean="OCEAN", Crimson="CRIMSON" }
     for i, name in ipairs({"Purple", "Ocean", "Crimson"}) do
         local c = Themes[name]
-        local swatch = Create("TextButton", { Size = UDim2.fromOffset(24,22), BackgroundColor3 = c.Accent, Text = "", AutoButtonColor = false, LayoutOrder = i, Parent = colorRow })
-        Corner(swatch, UDim.new(0,6))
-        if CurrentTheme == name then Stroke(swatch, Color3.fromRGB(255,255,255), 2) end
+        local swatch = Create("TextButton", {
+            Size=UDim2.new(1/3,-4,1,-5), BackgroundColor3=c.Accent,
+            Text=labels[name], TextColor3=Color3.fromRGB(255,255,255),
+            TextSize=8, Font=Enum.Font.GothamBlack, AutoButtonColor=false,
+            LayoutOrder=i, Parent=row
+        })
+        Corner(swatch, UDim.new(0,7))
+        local edge = Stroke(swatch, Color3.fromRGB(255,255,255), 1.2, CurrentTheme == name and 0.05 or 0.78)
         swatch.MouseButton1Click:Connect(function()
             if CurrentTheme ~= name then
                 CurrentTheme = name
@@ -611,6 +666,8 @@ reg(TracerFrame, "BackgroundColor3", "Accent")
 reg(AD, "BackgroundColor3", "Bg")
 reg(AD, "TextColor3", "Accent")
 reg(ADStroke, "Color", "Accent")
+reg(HeaderMark, "BackgroundColor3", "Accent")
+reg(HeaderMarkStroke, "Color", "Accent2")
 reg(Main, "BackgroundColor3", "Bg")
 reg(MainStroke, "Color", "Accent")
 reg(Header, "BackgroundColor3", "Sec")
