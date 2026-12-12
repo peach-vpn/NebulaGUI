@@ -1,7 +1,6 @@
 --========================================================--
---   AD v5.5 — Fly fix + AIM always Head + WallCheck       --
+--   AD v5.7 — Full Bugfix (Friends, Drag, NoClip, Fly)   --
 --========================================================--
-
 if _G.__AD_CLEANUP then pcall(_G.__AD_CLEANUP) _G.__AD_CLEANUP = nil end
 
 local Players      = game:GetService("Players")
@@ -15,99 +14,117 @@ if not LP then return end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 local Camera    = workspace.CurrentCamera
 
+--// ---------------- FRIEND SYSTEM (FIXED) ----------------
+local Friends = {}
+local FRIENDS_FILE = "AD_Friends.txt"
+local fs = nil
+pcall(function() fs = game:GetService("FileSystem") end)
+
+local function NormalizeName(name)
+    if not name then return nil end
+    return string.lower(string.gsub(name, "%s+", ""))
+end
+
+local function LoadFriends()
+    if not fs then return end
+    local ok, data = pcall(function() return fs.read(FRIENDS_FILE) end)
+    if ok and data and #data > 0 then
+        for name in string.gmatch(data, "[^\n]+") do
+            if name and #name > 0 then Friends[name] = true end
+        end
+    end
+end
+
+local function SaveFriends()
+    if not fs then return end
+    local list = {}
+    for name, _ in pairs(Friends) do table.insert(list, name) end
+    pcall(function() fs.write(FRIENDS_FILE, table.concat(list, "\n")) end)
+end
+
+LoadFriends()
+
+local function IsFriend(plr)
+    if not plr then return false end
+    return Friends[plr.Name] == true or Friends[NormalizeName(plr.Name)] == true
+end
+
+--// ---------------- CLEANUP ----------------
 local conns = {}
+local tasks = {}
 local function bind(c) table.insert(conns, c) return c end
+local function bindTask(t) table.insert(tasks, t) return t end
 local function disconnectAll()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     conns = {}
+    for _, t in ipairs(tasks) do pcall(function() task.cancel(t) end) end
+    tasks = {}
 end
+bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() Camera = workspace.CurrentCamera end))
 
-bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-    Camera = workspace.CurrentCamera
-end))
-
---// ---------------- LOCALIZATION ----------------
+--// ---------------- LOCALIZATION (FIXED) ----------------
 local Locale = {
     EN = {
-        title_main="Main", title_aim="AIM", title_esp="ESP",
-        title_visuals="Visuals", title_fly="Fly", title_misc="Misc",
-        title_settings="Settings",
-        btn_aim="AIM", btn_esp="ESP", btn_visuals="Visuals",
-        btn_fly="Fly", btn_misc="Misc", btn_settings="Settings",
-        sec_main="MAIN", sec_settings="SETTINGS",
-        aim_info="Camera Lock: always targets Head. WallCheck filters visible targets.",
-        sec_aim_main="MAIN",
-        aim_enable="Enable AIM", aim_hold="Hold-to-aim",
+        title_main="Main", title_aim="AIM", title_esp="ESP", title_visuals="Visuals",
+        title_fly="Fly", title_misc="Misc", title_friends="Friends", title_settings="Settings",
+        btn_aim="AIM", btn_esp="ESP", btn_visuals="Visuals", btn_fly="Fly", btn_misc="Misc",
+        btn_friends="Friends", btn_settings="Settings",
+        sec_main="MAIN", sec_settings="SETTINGS", sec_friends="FRIENDS (Aimbot/ESP ignore them)",
+        aim_info="Aimbot always aims at Head. WallCheck filters visible only.",
+        aim_flick_info="Flick camera 2 times → releases target",
+        sec_aim_main="MAIN", aim_enable="Enable AIM", aim_hold="Hold-to-aim",
         aim_sticky="Sticky Target", aim_rotate_char="Rotate Character",
-        aim_wallcheck="WallCheck (visible only)",
-        aim_flick="Flick-release",
-        aim_flick_info="Flick camera 2 times fast → releases target",
-        sec_aim_params="DISTANCE & PARAMS",
-        aim_range="Range (studs)", aim_fov="FOV (pixels)",
-        aim_speed="Aim Speed", aim_body_smooth="Body Smooth", aim_prediction="Prediction",
-        sec_esp_show="DISPLAY",
-        esp_enable="Enable ESP", esp_box="Box", esp_highlight="Highlight",
-        esp_name="Name", esp_health="HP bar", esp_distance="Distance",
-        esp_tracer="Tracer",
+        aim_wallcheck="WallCheck (visible only)", aim_flick="Flick-release",
+        sec_aim_params="DISTANCE & PARAMS", aim_range="Range (studs)",
+        aim_fov="FOV (pixels)", aim_speed="Aim Speed", aim_body_smooth="Body Smooth",
+        aim_prediction="Prediction",
+        sec_esp_show="DISPLAY", esp_enable="Enable ESP", esp_box="Box", esp_highlight="Highlight",
+        esp_name="Name", esp_health="HP bar", esp_distance="Distance", esp_tracer="Tracer",
         sec_esp_params="PARAMETERS", esp_max_dist="Max ESP dist",
-        sec_visuals="VISUALS",
-        visual_fps="Show FPS", visual_ping="Show Ping", visual_watermark="Watermark",
-        sec_fly="FLY SETTINGS",
-        fly_enable="Enable Fly", fly_speed="Fly Speed",
-        sec_speed="SPEED",
-        misc_speed_boost="Speed Boost", misc_speed_value="Speed value",
-        sec_jump="JUMP",
-        misc_jump_boost="Jump Boost", misc_jump_value="Jump value",
-        sec_noclip="NOCLIP",
-        misc_noclip="NoClip",
-        misc_noclip_info="NoClip: body passes through walls.",
+        sec_visuals="VISUALS", visual_fps="Show FPS", visual_ping="Show Ping", visual_watermark="Watermark",
+        sec_fly="FLY SETTINGS", fly_enable="Enable Fly", fly_speed="Fly Speed",
+        sec_speed="SPEED", misc_speed_boost="Speed Boost", misc_speed_value="Speed value",
+        sec_jump="JUMP", misc_jump_boost="Jump Boost", misc_jump_value="Jump value",
+        sec_noclip="NOCLIP", misc_noclip="NoClip", misc_noclip_info="NoClip: body passes through walls.",
         set_lang_label="Language", set_lang_en="English", set_lang_ru="Russian",
         set_theme_label="Theme", set_info="Changes apply instantly.",
+        friends_add="Add friend", friends_remove="Remove", friends_list="FRIEND LIST",
+        friends_empty="No friends added yet.", friends_add_hint="Enter player name:",
+        friends_exists="Already in list.", friends_fly_info="Joystick controls direction. Look up + forward = climb.",
     },
     RU = {
-        title_main="Главное", title_aim="АИМ", title_esp="ESP",
-        title_visuals="Визуалы", title_fly="Полёт", title_misc="Разное",
-        title_settings="Настройки",
-        btn_aim="АИМ", btn_esp="ESP", btn_visuals="Визуалы",
-        btn_fly="Полёт", btn_misc="Разное", btn_settings="Настройки",
-        sec_main="ГЛАВНОЕ", sec_settings="НАСТРОЙКИ",
-        aim_info="Camera Lock: всегда целится в голову. WallCheck фильтрует видимость.",
-        sec_aim_main="ОСНОВНОЕ",
-        aim_enable="Включить АИМ", aim_hold="Hold-to-aim",
-        aim_sticky="Sticky", aim_rotate_char="Поворот тела",
-        aim_wallcheck="WallCheck (только видимых)",
-        aim_flick="Flick-release",
+        title_main="Главное", title_aim="АИМ", title_esp="ESP", title_visuals="Визуалы",
+        title_fly="Полёт", title_misc="Разное", title_friends="Друзья", title_settings="Настройки",
+        btn_aim="АИМ", btn_esp="ESP", btn_visuals="Визуалы", btn_fly="Полёт", btn_misc="Разное",
+        btn_friends="Друзья", btn_settings="Настройки",
+        sec_main="ГЛАВНОЕ", sec_settings="НАСТРОЙКИ", sec_friends="ДРУЗЬЯ (Аимбот/ESP их игнорируют)",
+        aim_info="Аимбот всегда целится в голову. WallCheck фильтрует видимость.",
         aim_flick_info="2 рывка камерой → сброс цели",
-        sec_aim_params="ДИСТАНЦИЯ И ПАРАМЕТРЫ",
-        aim_range="Range (studs)", aim_fov="FOV (пикс)",
-        aim_speed="Скорость прицела", aim_body_smooth="Body Smooth", aim_prediction="Prediction",
-        sec_esp_show="ОТОБРАЖЕНИЕ",
-        esp_enable="Включить ESP", esp_box="Бокс", esp_highlight="Highlight",
-        esp_name="Имя", esp_health="HP", esp_distance="Дистанция",
-        esp_tracer="Tracer",
+        sec_aim_main="ОСНОВНОЕ", aim_enable="Включить АИМ", aim_hold="Hold-to-aim",
+        aim_sticky="Sticky", aim_rotate_char="Поворот тела",
+        aim_wallcheck="WallCheck (только видимых)", aim_flick="Flick-release",
+        sec_aim_params="ДИСТАНЦИЯ И ПАРАМЕТРЫ", aim_range="Range (studs)",
+        aim_fov="FOV (пикс)", aim_speed="Скорость прицела", aim_body_smooth="Body Smooth",
+        aim_prediction="Prediction",
+        sec_esp_show="ОТОБРАЖЕНИЕ", esp_enable="Включить ESP", esp_box="Бокс", esp_highlight="Highlight",
+        esp_name="Имя", esp_health="HP", esp_distance="Дистанция", esp_tracer="Tracer",
         sec_esp_params="ПАРАМЕТРЫ", esp_max_dist="Max ESP dist",
-        sec_visuals="ВИЗУАЛЫ",
-        visual_fps="Показывать FPS", visual_ping="Показывать Ping", visual_watermark="Водяной знак",
-        sec_fly="НАСТРОЙКИ ПОЛЁТА",
-        fly_enable="Включить полёт", fly_speed="Скорость полёта",
-        sec_speed="СКОРОСТЬ",
-        misc_speed_boost="Буст скорости", misc_speed_value="Значение скорости",
-        sec_jump="ПРЫЖОК",
-        misc_jump_boost="Буст прыжка", misc_jump_value="Значение прыжка",
-        sec_noclip="NOCLIP",
-        misc_noclip="NoClip",
-        misc_noclip_info="NoClip: тело проходит сквозь стены.",
+        sec_visuals="ВИЗУАЛЫ", visual_fps="Показывать FPS", visual_ping="Показывать Ping", visual_watermark="Водяной знак",
+        sec_fly="НАСТРОЙКИ ПОЛЁТА", fly_enable="Включить полёт", fly_speed="Скорость полёта",
+        sec_speed="СКОРОСТЬ", misc_speed_boost="Буст скорости", misc_speed_value="Значение скорости",
+        sec_jump="ПРЫЖОК", misc_jump_boost="Буст прыжка", misc_jump_value="Значение прыжка",
+        sec_noclip="NOCLIP", misc_noclip="NoClip", misc_noclip_info="NoClip: тело проходит сквозь стены.",
         set_lang_label="Язык", set_lang_en="Английский", set_lang_ru="Русский",
         set_theme_label="Тема", set_info="Изменения применяются сразу.",
+        friends_add="Добавить друга", friends_remove="Удалить", friends_list="СПИСОК ДРУЗЕЙ",
+        friends_empty="Пока никого нет.", friends_add_hint="Введи имя игрока:",
+        friends_exists="Уже в списке.", friends_fly_info="Джойстик задаёт направление. Смотри вверх + вперёд = подъём.",
     },
 }
-local CurrentLang = "EN"
-local function L(key)
-    local pack = Locale[CurrentLang] or Locale.EN
-    return pack[key] or Locale.EN[key] or key
-end
+local CurrentLang = "RU"
+local function L(key) return (Locale[CurrentLang] or Locale.EN)[key] or key end
 
---// ---------------- THEMES ----------------
+--// ---------------- THEMES (FIXED) ----------------
 local Themes = {
     Purple  = { Accent=Color3.fromRGB(135,80,255),  Accent2=Color3.fromRGB(180,130,255), Bg=Color3.fromRGB(14,14,20),  Sec=Color3.fromRGB(23,23,31), Text=Color3.fromRGB(230,230,235) },
     Ocean   = { Accent=Color3.fromRGB(0,170,255),   Accent2=Color3.fromRGB(90,200,255),  Bg=Color3.fromRGB(10,16,24),  Sec=Color3.fromRGB(18,26,36), Text=Color3.fromRGB(225,240,250) },
@@ -115,24 +132,25 @@ local Themes = {
 }
 local CurrentTheme = "Purple"
 local T = Themes[CurrentTheme]
-
 local themedElements = {}
 local function reg(el, field, kind)
+    if not el or not field or not kind then return end
     table.insert(themedElements, { el = el, field = field, kind = kind })
 end
-
 local function applyTheme()
     T = Themes[CurrentTheme]
+    local valid = {}
     for _, item in ipairs(themedElements) do
         if item.el and item.el.Parent then
-            if item.kind == "Accent"      then item.el[item.field] = T.Accent
+            table.insert(valid, item)
+            if item.kind == "Accent" then item.el[item.field] = T.Accent
             elseif item.kind == "Accent2" then item.el[item.field] = T.Accent2
-            elseif item.kind == "Bg"      then item.el[item.field] = T.Bg
-            elseif item.kind == "Sec"     then item.el[item.field] = T.Sec
-            elseif item.kind == "Text"    then item.el[item.field] = T.Text
-            end
+            elseif item.kind == "Bg" then item.el[item.field] = T.Bg
+            elseif item.kind == "Sec" then item.el[item.field] = T.Sec
+            elseif item.kind == "Text" then item.el[item.field] = T.Text end
         end
     end
+    themedElements = valid
 end
 
 --// ---------------- SETTINGS ----------------
@@ -140,15 +158,10 @@ local S = {
     Aim=false, AimRange=150, AimFOV=100, AimSmooth=0.5, CharSmooth=0.3,
     RotateCharacter=true, WallCheck=true, StickyTarget=true, Prediction=0.15,
     HoldToAim=false, FlickRelease=true,
-
     ShowFPS=false, ShowPing=false, ShowWatermark=false,
-
     FlyEnabled=false, FlySpeed=70,
-
-    NoClip=false,
-    SpeedBoost=false, SpeedValue=80,
+    NoClip=false, SpeedBoost=false, SpeedValue=80,
     JumpBoost=false, JumpValue=100,
-
     ESP=false, Box=true, Highlight=true, Name=true, Health=true,
     Distance=true, Tracer=true, MaxDistance=400,
 }
@@ -160,7 +173,7 @@ local function guiParent()
     return PlayerGui
 end
 local PARENT = guiParent()
-local old = PARENT:FindFirstChild("AD_GUI_v55")
+local old = PARENT:FindFirstChild("AD_GUI_v57")
 if old then old:Destroy() end
 
 --// ---------------- BUILDERS ----------------
@@ -177,7 +190,7 @@ local function Play(o, i, pr) TweenService:Create(o, i, pr):Play() end
 
 --// ---------------- GUI ----------------
 local GUI = Create("ScreenGui", {
-    Name="AD_GUI_v55", ResetOnSpawn=false, IgnoreGuiInset=true,
+    Name="AD_GUI_v57", ResetOnSpawn=false, IgnoreGuiInset=true,
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling, Parent=PARENT
 })
 bind(GUI.Destroying:Connect(disconnectAll))
@@ -203,7 +216,7 @@ Corner(Header, UDim.new(0,12))
 
 local Title = Create("TextLabel", {
     Size=UDim2.new(1,-80,1,0), Position=UDim2.fromOffset(12,0),
-    BackgroundTransparency=1, Text="AD v5.5", TextColor3=T.Accent, TextSize=16,
+    BackgroundTransparency=1, Text="AD v5.7", TextColor3=T.Accent, TextSize=16,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
 
@@ -237,28 +250,17 @@ local function Clear()
         if not v:IsA("UIListLayout") and not v:IsA("UIPadding") then v:Destroy() end
     end
 end
-
 local function Section(txt)
-    local s = Create("TextLabel", {
-        Size=UDim2.new(1,0,0,22), BackgroundTransparency=1, Text=txt,
-        TextColor3=T.Accent2, TextSize=12, Font=Enum.Font.GothamBold,
-        TextXAlignment=Enum.TextXAlignment.Left, Parent=Content
-    })
+    local s = Create("TextLabel", { Size=UDim2.new(1,0,0,22), BackgroundTransparency=1, Text=txt, TextColor3=T.Accent2, TextSize=12, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Content })
     reg(s, "TextColor3", "Accent2")
     return s
 end
-
 local function Info(txt)
-    local i = Create("TextLabel", {
-        Size=UDim2.new(1,0,0,30), BackgroundColor3=T.Sec,
-        Text=txt, TextWrapped=true, TextColor3=T.Accent2,
-        TextSize=10, Font=Enum.Font.Gotham, Parent=Content
-    })
+    local i = Create("TextLabel", { Size=UDim2.new(1,0,0,30), BackgroundColor3=T.Sec, Text=txt, TextWrapped=true, TextColor3=T.Accent2, TextSize=10, Font=Enum.Font.Gotham, Parent=Content })
     reg(i, "BackgroundColor3", "Sec")
     reg(i, "TextColor3", "Accent2")
     return i
 end
-
 local function Button(txt, cb)
     local b = Create("TextButton", { Size=UDim2.new(1,0,0,32), BackgroundColor3=T.Sec, Text="", AutoButtonColor=false, Parent=Content })
     Corner(b, UDim.new(0,6))
@@ -267,19 +269,17 @@ local function Button(txt, cb)
     reg(b, "BackgroundColor3", "Sec")
     reg(label, "TextColor3", "Text")
     reg(arrow, "TextColor3", "Accent")
-
     b.MouseEnter:Connect(function() Play(b, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(T.Sec.R*255+20, T.Sec.G*255+20, T.Sec.B*255+20) }) end)
     b.MouseLeave:Connect(function() Play(b, TweenInfo.new(0.15), { BackgroundColor3 = T.Sec }) end)
     b.MouseButton1Click:Connect(function()
         Play(label, TweenInfo.new(0.08), { Position = UDim2.fromOffset(14, 0) })
-        task.delay(0.08, function() Play(label, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Position = UDim2.fromOffset(10, 0) }) end)
+        bindTask(task.delay(0.08, function() if label and label.Parent then Play(label, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Position = UDim2.fromOffset(10, 0) }) end end))
         Play(b, TweenInfo.new(0.08), { BackgroundColor3 = T.Accent })
-        task.delay(0.08, function() Play(b, TweenInfo.new(0.15), { BackgroundColor3 = T.Sec }) end)
+        bindTask(task.delay(0.08, function() if b and b.Parent then Play(b, TweenInfo.new(0.15), { BackgroundColor3 = T.Sec }) end end))
         cb()
     end)
     return b
 end
-
 local function Toggle(txt, initial, cb)
     local state = { v = initial }
     local b = Create("TextButton", { Size=UDim2.new(1,0,0,28), BackgroundColor3=T.Sec, Text="", AutoButtonColor=false, Parent=Content })
@@ -291,29 +291,22 @@ local function Toggle(txt, initial, cb)
     Corner(dot, UDim.new(1,0))
     reg(b, "BackgroundColor3", "Sec")
     reg(lbl, "TextColor3", "Text")
-
     local function apply(instant)
         local col = state.v and T.Accent or Color3.fromRGB(50,50,60)
         local pos = state.v and UDim2.fromOffset(18,2) or UDim2.fromOffset(2,2)
         if instant then sw.BackgroundColor3=col dot.Position=pos
-        else
-            Play(sw, TweenInfo.new(0.18), {BackgroundColor3=col})
-            Play(dot, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position=pos})
-        end
+        else Play(sw, TweenInfo.new(0.18), {BackgroundColor3=col}) Play(dot, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position=pos}) end
     end
     apply(true)
     b.MouseButton1Click:Connect(function()
         state.v = not state.v
         apply(false)
         Play(b, TweenInfo.new(0.08), { BackgroundColor3 = T.Accent })
-        task.delay(0.08, function() Play(b, TweenInfo.new(0.15), { BackgroundColor3 = T.Sec }) end)
+        bindTask(task.delay(0.08, function() if b and b.Parent then Play(b, TweenInfo.new(0.15), { BackgroundColor3 = T.Sec }) end end))
         if cb then local ok, err = pcall(cb, state.v) if not ok then warn(err) end end
     end)
-    b.MouseEnter:Connect(function() Play(b, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(T.Sec.R*255+15, T.Sec.G*255+15, T.Sec.B*255+15) }) end)
-    b.MouseLeave:Connect(function() Play(b, TweenInfo.new(0.15), { BackgroundColor3 = T.Sec }) end)
     return b, state
 end
-
 local function Number(txt, initial, min, max, cb)
     local f = Create("Frame", { Size=UDim2.new(1,0,0,28), BackgroundColor3=T.Sec, Parent=Content })
     Corner(f, UDim.new(0,6))
@@ -333,12 +326,11 @@ local function Number(txt, initial, min, max, cb)
     end)
     return f
 end
-
 local function Slider(txt, initial, min, max, cb)
     local frame = Create("Frame", { Size=UDim2.new(1,0,0,44), BackgroundColor3=T.Sec, Parent=Content })
     Corner(frame, UDim.new(0,6))
     local lbl = Create("TextLabel", { Size=UDim2.new(0.6,-10,0,20), Position=UDim2.fromOffset(10,2), BackgroundTransparency=1, Text=txt, TextColor3=T.Text, TextSize=12, Font=Enum.Font.GothamMedium, TextXAlignment=Enum.TextXAlignment.Left, Parent=frame })
-    local valueLabel = Create("TextLabel", { Size=UDim2.new(0.4,-10,0,20), Position=UDim2.new(0.6,0,0,2), BackgroundTransparency=1, Text=string.format("%d/%d", math.floor(initial), max), TextColor3=T.Accent, TextSize=12, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Parent=frame })
+    local valueLabel = Create("TextLabel", { Size=UDim2.new(0.4,-10,0,20), Position=UDim2.new(0.6,0,0,2), BackgroundTransparency=1, Text=string.format("%s/%s", tostring(initial), tostring(max)), TextColor3=T.Accent, TextSize=12, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Parent=frame })
     local track = Create("Frame", { Size=UDim2.new(1,-20,0,8), Position=UDim2.new(0,10,0,28), BackgroundColor3=Color3.fromRGB(40,44,54), BorderSizePixel=0, Parent=frame })
     Corner(track, UDim.new(1,0))
     local fill = Create("Frame", { Size=UDim2.new(0,0,1,0), BackgroundColor3=T.Accent, BorderSizePixel=0, Parent=track })
@@ -354,6 +346,9 @@ local function Slider(txt, initial, min, max, cb)
 
     local value = math.clamp(initial, min, max)
     local dragging = false
+    local function fmt(v)
+        if v % 1 == 0 then return string.format("%d", v) else return string.format("%.2f", v) end
+    end
     local function updateVisual(animate)
         local ratio = (value - min) / math.max(max - min, 1)
         if animate then
@@ -363,7 +358,7 @@ local function Slider(txt, initial, min, max, cb)
             fill.Size = UDim2.new(ratio,0,1,0)
             knob.Position = UDim2.new(ratio,0,0.5,0)
         end
-        valueLabel.Text = string.format("%d/%d", math.floor(value), max)
+        valueLabel.Text = fmt(value) .. "/" .. fmt(max)
     end
     local function setFromX(x)
         local trackAbs = track.AbsolutePosition
@@ -398,7 +393,6 @@ local function Slider(txt, initial, min, max, cb)
     updateVisual(true)
     return frame
 end
-
 local function LanguageSelector()
     local row = Create("Frame", { Size=UDim2.new(1,0,0,32), BackgroundColor3=T.Sec, Parent=Content })
     Corner(row, UDim.new(0,6))
@@ -410,17 +404,14 @@ local function LanguageSelector()
     left.MouseButton1Click:Connect(function() if CurrentLang ~= "EN" then CurrentLang = "EN" SettingsPage() end end)
     right.MouseButton1Click:Connect(function() if CurrentLang ~= "RU" then CurrentLang = "RU" SettingsPage() end end)
 end
-
 local function ThemeSelector()
     local row = Create("Frame", { Size=UDim2.new(1,0,0,44), BackgroundColor3=T.Sec, Parent=Content })
     Corner(row, UDim.new(0,6))
     local tlbl = Create("TextLabel", { Size=UDim2.new(1,-10,0,16), Position=UDim2.fromOffset(10,4), BackgroundTransparency=1, Text=L("set_theme_label"), TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamMedium, TextXAlignment=Enum.TextXAlignment.Left, Parent=row })
     reg(row, "BackgroundColor3", "Sec")
     reg(tlbl, "TextColor3", "Text")
-
     local colorRow = Create("Frame", { Size=UDim2.new(1,-20,0,22), Position=UDim2.fromOffset(10,20), BackgroundTransparency=1, Parent=row })
     Create("UIListLayout", { FillDirection=Enum.FillDirection.Horizontal, Padding=UDim.new(0,8), SortOrder=Enum.SortOrder.LayoutOrder, Parent=colorRow })
-
     for i, name in ipairs({"Purple", "Ocean", "Crimson"}) do
         local c = Themes[name]
         local swatch = Create("TextButton", { Size = UDim2.fromOffset(24,22), BackgroundColor3 = c.Accent, Text = "", AutoButtonColor = false, LayoutOrder = i, Parent = colorRow })
@@ -462,7 +453,7 @@ reg(Back, "TextColor3", "Text")
 reg(Close, "BackgroundColor3", "Bg")
 reg(Close, "TextColor3", "Text")
 
---// ---------------- CHARACTER CACHE ----------------
+--// ---------------- CHARACTER CACHE (FIXED) ----------------
 local CharCache = {}
 local function setCharacter(player, char)
     CharCache[player] = char
@@ -478,8 +469,11 @@ end
 for _, plr in ipairs(Players:GetPlayers()) do watchPlayer(plr) end
 bind(Players.PlayerAdded:Connect(watchPlayer))
 bind(Players.PlayerRemoving:Connect(function(plr) CharCache[plr] = nil end))
-
-local function getCharacter(player) return CharCache[player] end
+local function getCharacter(player)
+    local c = CharCache[player]
+    if c and c.Parent and c:IsDescendantOf(workspace) then return c end
+    return nil
+end
 local function getRoot(char)
     if not char then return nil end
     return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
@@ -490,47 +484,39 @@ local function getHead(char) return char and char:FindFirstChild("Head") end
 local function isTargetable(plr)
     if not plr or plr == LP then return false end
     if not plr.Parent then return false end
-    local char = CharCache[plr]
-    if not char or not char.Parent or not char:IsDescendantOf(workspace) then return false end
+    local char = getCharacter(plr)
+    if not char then return false end
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return false end
     return true
 end
-
 local function isEnemy(plr)
     if not plr or plr == LP then return false end
+    if IsFriend(plr) then return false end
     if LP.Team and plr.Team and LP.Team == plr.Team then return false end
     return true
 end
-
--- ✅ Multi-ray WallCheck (3 точки головы: центр, верх, низ)
 local function isVisible(char, part)
     if not S.WallCheck then return true end
     if not char or not Camera or not part then return false end
     local filter = { Camera }
     if LP.Character then table.insert(filter, LP.Character) end
-
-    -- Проверяем 3 точки на голове (центр, верх, низ)
-    local points = {part}
+    local points = {part.Position}
     if part.Name == "Head" then
-        table.insert(points, part.CFrame * CFrame.new(0, 0.5, 0))
-        table.insert(points, part.CFrame * CFrame.new(0, -0.5, 0))
+        table.insert(points, (part.CFrame * CFrame.new(0, 0.5, 0)).Position)
+        table.insert(points, (part.CFrame * CFrame.new(0, -0.5, 0)).Position)
     end
-
-    for _, p in ipairs(points) do
-        local pos = typeof(p) == "CFrame" and p.Position or p.Position
+    for _, pos in ipairs(points) do
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
         params.FilterDescendantsInstances = filter
         local hit = workspace:Raycast(Camera.CFrame.Position, pos - Camera.CFrame.Position, params)
-        if not hit or hit.Instance:IsDescendantOf(char) then
-            return true
-        end
+        if not hit or hit.Instance:IsDescendantOf(char) then return true end
     end
     return false
 end
 
---// ---------------- AIM (always Head) ----------------
+--// ---------------- AIM ----------------
 local LockedTarget, HoldActive, LastTargetSwitch = nil, false, 0
 local TARGET_SWITCH_CD = 0.15
 local UNLOCK_COOLDOWN = 1.0
@@ -539,13 +525,7 @@ local FLICK_WINDOW = 1.0
 local FLICKS_TO_UNLOCK = 2
 local lastCamDir, flickCount, lastFlickTime, unlockUntil = nil, 0, 0, 0
 
--- ✅ ВСЕГДА в голову
-local function getAimPart(char)
-    if not char then return nil end
-    return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-end
-
--- Улучшенная предикция
+local function getAimPart(char) return char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")) end
 local function predictPosition(part)
     if not part then return nil end
     local vel = part.AssemblyLinearVelocity or part.Velocity or Vector3.zero
@@ -553,8 +533,6 @@ local function predictPosition(part)
     local t = dist / 500
     return part.Position + vel * (S.Prediction * t)
 end
-
--- Скор: чем ближе к прицелу + чем ближе цель — тем выше приоритет
 local function pixelScore(part, fovLimit)
     if not Camera then return math.huge end
     local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
@@ -563,11 +541,9 @@ local function pixelScore(part, fovLimit)
     local center = Vector2.new(vp.X/2, vp.Y/2)
     local d = (Vector2.new(pos.X, pos.Y) - center).Magnitude
     if d > fovLimit then return math.huge end
-    -- небольшой бонус за близость
     local distBonus = (part.Position - Camera.CFrame.Position).Magnitude * 0.05
     return d + distBonus
 end
-
 local function findTarget()
     if not Camera then return nil end
     local best, bestScore = nil, math.huge
@@ -586,7 +562,6 @@ local function findTarget()
     end
     return best
 end
-
 local function validateTarget(plr)
     if not plr or not isTargetable(plr) or not isEnemy(plr) then return false end
     local char = getCharacter(plr)
@@ -596,7 +571,6 @@ local function validateTarget(plr)
     if not isVisible(char, head) then return false end
     return true
 end
-
 local function updateFlick()
     if not S.FlickRelease or not Camera then return end
     local dir = Camera.CFrame.LookVector
@@ -617,32 +591,27 @@ local function updateFlick()
     lastCamDir = dir
     if tick() - lastFlickTime > FLICK_WINDOW then flickCount = 0 end
 end
-
 local function aimApply(dt)
     local aimActive = S.Aim and (not S.HoldToAim or HoldActive)
     if not (aimActive and Camera) then LockedTarget = nil lastCamDir = nil return end
     if LockedTarget and not validateTarget(LockedTarget) then LockedTarget = nil end
     updateFlick()
     if tick() < unlockUntil then return end
-
     local now = tick()
     if not LockedTarget or (now - LastTargetSwitch) > TARGET_SWITCH_CD then
         local nt = findTarget()
         if nt and nt ~= LockedTarget then LockedTarget = nt LastTargetSwitch = now end
     end
-
     if LockedTarget then
         local char = getCharacter(LockedTarget)
         local head = char and char:FindFirstChild("Head")
         if not isTargetable(LockedTarget) or not head then LockedTarget = nil return end
         local aimPos = predictPosition(head)
         local desiredCam = CFrame.lookAt(Camera.CFrame.Position, aimPos)
-        if S.AimSmooth >= 0.99 then
-            Camera.CFrame = desiredCam
+        if S.AimSmooth >= 0.99 then Camera.CFrame = desiredCam
         else
-            -- Более отзывчивый: формула smooth^1.5 (быстрее при больших smooth)
             local smooth = math.clamp(S.AimSmooth * (dt * 60), 0.01, 1)
-            smooth = smooth * (2 - smooth) -- ускорение
+            smooth = smooth * (2 - smooth)
             Camera.CFrame = Camera.CFrame:Lerp(desiredCam, smooth)
         end
         if S.RotateCharacter then
@@ -662,19 +631,17 @@ local function aimApply(dt)
 end
 
 --// ---------------- ESP ----------------
-local espFolder = Create("Folder", { Name="AD_ESP_v55", Parent=PARENT })
+local espFolder = Create("Folder", { Name="AD_ESP_v57", Parent=PARENT })
 local ESPData = {}
 local BOX_COLOR = Color3.fromRGB(255,90,90)
 local NAME_COLOR = Color3.fromRGB(255,240,240)
 local HL_COLOR = Color3.fromRGB(255,60,60)
-
 local function removeESP(plr)
     local d = ESPData[plr]
     if not d then return end
     for _, obj in pairs(d) do if typeof(obj)=="Instance" then pcall(function() obj:Destroy() end) end end
     ESPData[plr] = nil
 end
-
 local function createESP(plr)
     if plr == LP or ESPData[plr] then return end
     local data = {}
@@ -691,7 +658,6 @@ local function createESP(plr)
     Corner(data.HPFill, UDim.new(1,0))
     ESPData[plr] = data
 end
-
 local function updateTracer(target)
     if not S.Tracer or not S.ESP or not target then TracerFrame.Visible = false return end
     local char = getCharacter(target)
@@ -713,38 +679,31 @@ end
 --// ---------------- VISUALS ----------------
 local fpsLabel = Create("TextLabel", { Size=UDim2.fromOffset(120,20), Position=UDim2.new(0,10,0,10), BackgroundTransparency=1, Text="FPS: --", TextColor3=Color3.fromRGB(0,255,0), TextSize=14, Font=Enum.Font.Code, TextXAlignment=Enum.TextXAlignment.Left, Visible=false, Parent=GUI })
 local pingLabel = Create("TextLabel", { Size=UDim2.fromOffset(120,20), Position=UDim2.new(0,10,0,30), BackgroundTransparency=1, Text="Ping: -- ms", TextColor3=Color3.fromRGB(255,255,0), TextSize=14, Font=Enum.Font.Code, TextXAlignment=Enum.TextXAlignment.Left, Visible=false, Parent=GUI })
-local watermarkLabel = Create("TextLabel", { Size=UDim2.fromOffset(200,20), Position=UDim2.new(1,-210,0,10), BackgroundTransparency=1, Text="AD v5.5 | Delta", TextColor3=Color3.fromRGB(200,200,255), TextSize=14, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Visible=false, Parent=GUI })
-
-task.spawn(function()
+local watermarkLabel = Create("TextLabel", { Size=UDim2.fromOffset(200,20), Position=UDim2.new(1,-210,0,10), BackgroundTransparency=1, Text="AD v5.7 | Delta", TextColor3=Color3.fromRGB(200,200,255), TextSize=14, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right, Visible=false, Parent=GUI })
+bindTask(task.spawn(function()
     while GUI and GUI.Parent do
         local frames = 0
         local startTime = tick()
-        while tick() - startTime < 1 do
-            RunService.RenderStepped:Wait()
-            frames = frames + 1
-        end
+        while tick() - startTime < 1 do RunService.RenderStepped:Wait() frames = frames + 1 end
         if S.ShowFPS then fpsLabel.Text = "FPS: " .. frames end
     end
-end)
-
-task.spawn(function()
+end))
+bindTask(task.spawn(function()
     while GUI and GUI.Parent do
         local ok, ping = pcall(function() return LP:GetNetworkPing() end)
         if ok and S.ShowPing then pingLabel.Text = string.format("Ping: %d ms", math.floor(ping * 1000)) end
         task.wait(1)
     end
-end)
+end))
 
 --// ---------------- FLY (FIXED) ----------------
 local flyBV, flyBG = nil, nil
 local flyLastVel = Vector3.zero
-
 local function stopFly()
-    if flyBV then flyBV:Destroy() flyBV = nil end
-    if flyBG then flyBG:Destroy() flyBG = nil end
+    if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
+    if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
     flyLastVel = Vector3.zero
 end
-
 local function startFly()
     stopFly()
     local char = LP.Character
@@ -761,30 +720,27 @@ local function startFly()
     flyBG.D = 200
     flyBG.Parent = hrp
 end
-
+bind(LP.CharacterAdded:Connect(function() if S.FlyEnabled then task.wait(0.3) startFly() end end))
+bind(LP.CharacterRemoving:Connect(stopFly))
 bind(RunService.Heartbeat:Connect(function(dt)
     if S.FlyEnabled then
         local char = LP.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hrp and hum and flyBV and flyBG then
+        if hrp and hum and flyBV and flyBG and flyBV.Parent == hrp then
             local move = hum.MoveDirection
             local look = Camera.CFrame.LookVector
-
             local targetVel = Vector3.zero
             if move.Magnitude > 0.05 then
-                -- ✅ Горизонтальное движение — уже учтено в MoveDirection (учитывает камеру)
                 targetVel = move.Unit * S.FlySpeed
-                -- ✅ Вертикальное движение — если игрок жмёт "вперёд" и смотрит вверх/вниз
                 local forwardDot = move:Dot(Vector3.new(look.X, 0, look.Z).Unit)
-                if forwardDot > 0.1 then
-                    targetVel = targetVel + Vector3.new(0, look.Y * S.FlySpeed * forwardDot, 0)
-                end
+                if forwardDot > 0.1 then targetVel = targetVel + Vector3.new(0, look.Y * S.FlySpeed * forwardDot, 0) end
             end
-
             flyLastVel = flyLastVel:Lerp(targetVel, math.clamp(dt * 12, 0, 1))
             flyBV.Velocity = flyLastVel
             flyBG.CFrame = Camera.CFrame
+        else
+            if S.FlyEnabled then startFly() end
         end
     else
         if flyBV or flyBG then stopFly() end
@@ -804,10 +760,8 @@ end))
 local accum = 0
 local UPDATE_STEP = 1/25
 local tracerTarget = nil
-
 bind(RunService.RenderStepped:Connect(function(dt)
     aimApply(dt)
-
     accum = accum + dt
     if accum >= UPDATE_STEP then
         accum = 0
@@ -854,24 +808,37 @@ bind(RunService.RenderStepped:Connect(function(dt)
             for _, d in pairs(ESPData) do d.Info.Enabled=false d.Highlight.Enabled=false d.Box.Visible=false end
         end
     end
-
     if S.Tracer and S.ESP and tracerTarget then updateTracer(tracerTarget) else TracerFrame.Visible = false end
 end))
 
---// ---------------- SPEED/JUMP BOOST ----------------
+--// ---------------- SPEED/JUMP BOOST + NOCLIP (FIXED) ----------------
+local noclipCache = {}
+local function setNoClip(state)
+    local char = LP.Character
+    if not char then return end
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            if state then
+                if noclipCache[d] == nil then noclipCache[d] = d.CanCollide end
+                d.CanCollide = false
+            else
+                if noclipCache[d] ~= nil then d.CanCollide = noclipCache[d] end
+            end
+        end
+    end
+    if not state then noclipCache = {} end
+end
 local humanoidHooks = {}
 local function hookHumanoid(hum)
     if humanoidHooks[hum] then return end
     humanoidHooks[hum] = true
-    local c1 = hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+    bind(hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
         if S.SpeedBoost and hum.WalkSpeed ~= S.SpeedValue then hum.WalkSpeed = S.SpeedValue end
-    end)
-    local c2 = hum:GetPropertyChangedSignal("JumpPower"):Connect(function()
+    end))
+    bind(hum:GetPropertyChangedSignal("JumpPower"):Connect(function()
         if S.JumpBoost and hum.JumpPower ~= S.JumpValue then hum.JumpPower = S.JumpValue end
-    end)
-    bind(c1) bind(c2)
+    end))
 end
-
 bind(RunService.Stepped:Connect(function()
     local char = LP.Character
     if not char then return end
@@ -890,9 +857,7 @@ bind(RunService.Stepped:Connect(function()
         if hum.JumpPower ~= 50 then hum.JumpPower = 50 end
     end
     if S.NoClip then
-        for _, d in ipairs(char:GetDescendants()) do
-            if d:IsA("BasePart") and d.CanCollide then pcall(function() d.CanCollide = false end) end
-        end
+        setNoClip(true)
     end
 end))
 
@@ -907,26 +872,69 @@ local function animatePageIn()
             local oldTrans = el.BackgroundTransparency
             el.Position = UDim2.new(oldPos.X.Scale, oldPos.X.Offset + 30, oldPos.Y.Scale, oldPos.Y.Offset)
             if oldTrans < 1 then el.BackgroundTransparency = 1 end
-            task.delay((i-1) * 0.02, function()
-                if el and el.Parent then
-                    Play(el, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                        Position = oldPos, BackgroundTransparency = oldTrans,
-                    })
-                end
-            end)
+            bindTask(task.delay((i-1) * 0.02, function()
+                if el and el.Parent then Play(el, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = oldPos, BackgroundTransparency = oldTrans }) end
+            end))
         end
     end
 end
 
+--// ---------------- FRIEND PAGE (FIXED) ----------------
+local function FriendPage()
+    Clear(); Title.Text = L("title_friends"); Back.Visible = true
+    Section(L("sec_friends"))
+    Info(L("friends_add_hint"))
+    local addBox = Create("TextBox", { Size=UDim2.new(1,0,0,28), BackgroundColor3=T.Sec, Text="", PlaceholderText="Nickname", TextColor3=T.Text, PlaceholderColor3=Color3.fromRGB(150,150,150), TextSize=12, Font=Enum.Font.GothamMedium, ClearTextOnFocus=false, Parent=Content })
+    Corner(addBox, UDim.new(0,6))
+    Button(L("friends_add"), function()
+        local name = addBox.Text
+        if name and #name > 0 then
+            local norm = NormalizeName(name)
+            local exists = false
+            for fname, _ in pairs(Friends) do
+                if NormalizeName(fname) == norm then exists = true break end
+            end
+            if not exists then
+                Friends[name] = true
+                SaveFriends()
+                addBox.Text = ""
+            else
+                addBox.Text = L("friends_exists")
+            end
+            FriendPage()
+        end
+    end)
+    Section(L("friends_list"))
+    local any = false
+    for name, _ in pairs(Friends) do
+        any = true
+        local row = Create("Frame", { Size=UDim2.new(1,0,0,32), BackgroundColor3=T.Sec, Parent=Content })
+        Corner(row, UDim.new(0,6))
+        local lbl = Create("TextLabel", { Size=UDim2.new(1,-50,1,0), Position=UDim2.fromOffset(10,0), BackgroundTransparency=1, Text=name, TextColor3=T.Text, TextSize=12, Font=Enum.Font.GothamMedium, TextXAlignment=Enum.TextXAlignment.Left, Parent=row })
+        local rem = Create("TextButton", { Size=UDim2.fromOffset(40,22), Position=UDim2.new(1,-50,0.5,-11), BackgroundColor3=Color3.fromRGB(255,60,60), Text="X", TextColor3=Color3.fromRGB(255,255,255), TextSize=11, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row })
+        Corner(rem, UDim.new(0,4))
+        rem.MouseButton1Click:Connect(function()
+            Friends[name] = nil
+            SaveFriends()
+            FriendPage()
+        end)
+    end
+    if not any then
+        local empty = Create("TextLabel", { Size=UDim2.new(1,0,0,20), BackgroundTransparency=1, Text=L("friends_empty"), TextColor3=Color3.fromRGB(150,150,150), TextSize=12, Font=Enum.Font.Gotham, Parent=Content })
+    end
+    animatePageIn()
+end
+
 --// ---------------- PAGES ----------------
 local function MainPage()
-    Clear(); Title.Text = "AD v5.5"; Back.Visible = false
+    Clear(); Title.Text = "AD v5.7"; Back.Visible = false
     Section(L("sec_main"))
-    Button(L("btn_aim"),      function() AimPage() end)
-    Button(L("btn_esp"),      function() ESPPage() end)
-    Button(L("btn_visuals"),  function() VisualsPage() end)
-    Button(L("btn_fly"),      function() FlyPage() end)
-    Button(L("btn_misc"),     function() MiscPage() end)
+    Button(L("btn_aim"), function() AimPage() end)
+    Button(L("btn_esp"), function() ESPPage() end)
+    Button(L("btn_visuals"), function() VisualsPage() end)
+    Button(L("btn_fly"), function() FlyPage() end)
+    Button(L("btn_misc"), function() MiscPage() end)
+    Button(L("btn_friends"), function() FriendPage() end)
     Button(L("btn_settings"), function() SettingsPage() end)
     animatePageIn()
 end
@@ -937,7 +945,7 @@ function AimPage()
     Toggle(L("aim_enable"), S.Aim, function(v) S.Aim=v FOV.Visible=v if not v then LockedTarget=nil end end)
     Toggle(L("aim_hold"), S.HoldToAim, function(v) S.HoldToAim=v end)
     Toggle(L("aim_sticky"), S.StickyTarget, function(v) S.StickyTarget=v end)
-    Toggle(L("aim_wallcheck"), S.WallCheck, function(v) S.WallCheck=v end)  -- ✅ вернул
+    Toggle(L("aim_wallcheck"), S.WallCheck, function(v) S.WallCheck=v end)
     Toggle(L("aim_rotate_char"), S.RotateCharacter, function(v) S.RotateCharacter=v end)
     Toggle(L("aim_flick"), S.FlickRelease, function(v) S.FlickRelease=v end)
     Info(L("aim_flick_info"))
@@ -979,7 +987,7 @@ function FlyPage()
     Section(L("sec_fly"))
     Toggle(L("fly_enable"), S.FlyEnabled, function(v) S.FlyEnabled=v if v then startFly() else stopFly() end end)
     Slider(L("fly_speed"), S.FlySpeed, 10, 300, function(v) S.FlySpeed=v end)
-    Info("Joystick controls direction. Look up + press forward = climb. Look down + press forward = dive.")
+    Info(L("friends_fly_info"))
     animatePageIn()
 end
 
@@ -994,10 +1002,7 @@ function MiscPage()
     Section(L("sec_noclip"))
     Toggle(L("misc_noclip"), S.NoClip, function(v)
         S.NoClip = v
-        if not v then
-            local char = LP.Character
-            if char then for _,d in ipairs(char:GetDescendants()) do if d:IsA("BasePart") then pcall(function() d.CanCollide=true end) end end end
-        end
+        setNoClip(v)
     end)
     Info(L("misc_noclip_info"))
     animatePageIn()
@@ -1014,24 +1019,28 @@ function SettingsPage()
     animatePageIn()
 end
 
---// ---------------- DRAG ----------------
+--// ---------------- DRAG (FIXED) ----------------
 local function MakeDraggable(handle, target)
     local dragging, dragStart, startPos = false, nil, nil
-    handle.InputBegan:Connect(function(input)
+    local function startDrag(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true dragStart = input.Position startPos = target.Position
         end
-    end)
-    handle.InputEnded:Connect(function(input)
+    end
+    local function stopDrag(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
-    end)
-    UIS.InputChanged:Connect(function(input)
+    end
+    local function moveDrag(input)
         if not dragging then return end
         if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
             local delta = input.Position - dragStart
             target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
         end
-    end)
+    end
+    bind(handle.InputBegan:Connect(startDrag))
+    bind(handle.InputEnded:Connect(stopDrag))
+    bind(UIS.InputEnded:Connect(stopDrag))
+    bind(UIS.InputChanged:Connect(moveDrag))
 end
 MakeDraggable(Header, Main)
 MakeDraggable(AD, AD)
@@ -1040,21 +1049,14 @@ MakeDraggable(AD, AD)
 Back.MouseButton1Click:Connect(MainPage)
 Close.MouseButton1Click:Connect(function()
     Play(Main, TweenInfo.new(0.15), { BackgroundTransparency = 1 })
-    task.delay(0.15, function()
-        Main.Visible = false
-        Main.BackgroundTransparency = 0.05
-    end)
+    bindTask(task.delay(0.15, function() if Main and Main.Parent then Main.Visible = false Main.BackgroundTransparency = 0.05 end end))
 end)
 AD.MouseButton1Click:Connect(function()
     if Main.Visible then
         MainScale.Scale = 1
         Play(MainScale, TweenInfo.new(0.2, Enum.EasingStyle.Quad), { Scale = 0.5 })
         Play(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 })
-        task.delay(0.2, function()
-            Main.Visible = false
-            Main.BackgroundTransparency = 0.05
-            MainScale.Scale = 1
-        end)
+        bindTask(task.delay(0.2, function() if Main and Main.Parent then Main.Visible = false Main.BackgroundTransparency = 0.05 MainScale.Scale = 1 end end))
     else
         Main.Visible = true
         Main.BackgroundTransparency = 1
@@ -1075,11 +1077,12 @@ _G.__AD_CLEANUP = function()
     local char = LP.Character
     if char then
         for _,d in ipairs(char:GetDescendants()) do
-            if d:IsA("BasePart") then pcall(function() d.CanCollide=true end) end
+            if d:IsA("BasePart") and noclipCache[d] ~= nil then pcall(function() d.CanCollide = noclipCache[d] end) end
         end
         local hum = char:FindFirstChildOfClass("Humanoid")
         if hum then pcall(function() hum.WalkSpeed = 16 hum.JumpPower = 50 end) end
     end
+    noclipCache = {}
     disconnectAll()
     stopFly()
     pcall(function() GUI:Destroy() end)
@@ -1088,4 +1091,4 @@ end
 
 UpdateFOV()
 MainPage()
-print("[AD v5.5] loaded — fly fix + always head + wallcheck back")
+print("[AD v5.7] loaded — full bugfix")
