@@ -1,8 +1,8 @@
 -- file: steal_nft_picker.lua
 -- executors: Delta, Xeno -- ПК/мобила
--- логика: показать координаты -> выбрать локацию (галочка) -> ТП к пету -> E
---         -> если сработало -> ТП на базу -> E -> галочка снимается
--- флай/автоскан/автосбор выключены.
+-- логика: имя пита в Workspace -> ТП к нему -> E -> ТП на базу -> E
+-- база: 345.7, 3.0, -0.2 (жёстко)
+-- галочка снимается после доставки; список фильтруется по Speed
 
 if _G.SNFT_PICKER_CLEANUP then pcall(_G.SNFT_PICKER_CLEANUP) end
 
@@ -17,26 +17,17 @@ local LP = Players.LocalPlayer
 if not LP then return end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
--- ================= ТОЧКИ (заполни по координатам) =================
--- сюда впиши Vector3.new(X, Y, Z), когда снимешь координаты в игре
-local POINTS = {
-    base        = nil,   -- Vector3.new(x,y,z)
-    pet_zone1   = nil,
-    pet_zone2   = nil,
-    pet_zone3   = nil,
-    pet_zone4   = nil,
-    pet_zone5   = nil,
-    pet_zone6   = nil,
-}
+-- ================= БАЗА (твои координаты) =================
+local BASE_POS = Vector3.new(345.7, 3.0, -0.2)
 
 -- ================= ЛОКАЦИИ =================
 local ZONES = {
-    { id=1, pet="Candy Stocking",   speedReq=0,       used=false, pointKey="pet_zone1" },
-    { id=2, pet="Lava Trophy",      speedReq=1500,    used=false, pointKey="pet_zone2" },
-    { id=3, pet="Accordion Monkey", speedReq=8000,    used=false, pointKey="pet_zone3" },
-    { id=4, pet="Red Rose",         speedReq=40000,   used=false, pointKey="pet_zone4" },
-    { id=5, pet="Space Liberty",    speedReq=200000,  used=false, pointKey="pet_zone5" },
-    { id=6, pet="Vampire Coffin",   speedReq=1000000, used=false, pointKey="pet_zone6" },
+    { id=1, pet="Candy Stocking",   speedReq=0,       used=false },
+    { id=2, pet="Lava Trophy",      speedReq=1500,    used=false },
+    { id=3, pet="Accordion Monkey", speedReq=8000,    used=false },
+    { id=4, pet="Red Rose",         speedReq=40000,   used=false },
+    { id=5, pet="Space Liberty",    speedReq=200000,  used=false },
+    { id=6, pet="Vampire Coffin",   speedReq=1000000, used=false },
 }
 
 local CFG = {
@@ -120,56 +111,92 @@ local function pressE()
     end)
 end
 
--- ================= ЛОГИКА ДОСТАВКИ =================
+-- ================= ПОИСК ПИТА ПО ИМЕНИ =================
+local function norm(s)
+    if not s then return "" end
+    return (s:lower():gsub("%s+",""))
+end
+
+-- ищем объект, чьё имя содержит имя пита (BasePart или Model)
+-- приоритет: точное совпадение > наличие ProximityPrompt > остальное
+local function findPet(petName)
+    local want = norm(petName)
+    if want == "" then return nil end
+    local best, bestScore = nil, -1
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("BasePart") or v:IsA("Model") then
+            local n = norm(v.Name)
+            if n ~= "" and n:find(want, 1, true) then
+                local sc = 0
+                if n == want then sc = sc + 100 end
+                if v:IsA("BasePart") then
+                    if v:FindFirstChildOfClass("ProximityPrompt") then sc = sc + 30 end
+                    if v:FindFirstChildOfClass("ClickDetector") then sc = sc + 20 end
+                elseif v:IsA("Model") then
+                    if v:FindFirstChildWhichIsA("ProximityPrompt", true) then sc = sc + 25 end
+                end
+                if sc > bestScore then best, bestScore = v, sc end
+            end
+        end
+    end
+    return best
+end
+
+local function posOf(inst)
+    if not inst then return nil end
+    local ok, p = pcall(function()
+        if inst:IsA("BasePart") then return inst.Position end
+        if inst:IsA("Model") then return inst:GetPivot().Position end
+    end)
+    return ok and p or nil
+end
+
+-- ================= ДОСТАВКА =================
 local busy = false
 
 local function deliverPet(zone)
     if busy then return end
     busy = true
 
-    local hrp = getHRP()
-    if not hrp then busy = false; return end
+    local function fail(msg)
+        setStatus(msg); notify(msg); busy = false
+    end
 
-    -- 1) проверить Speed
+    -- Speed
     local spd = readSpeed()
-    if not spd then
-        notify("Speed не найден — открой вкладку Stats")
-        busy = false; return
-    end
+    if not spd then return fail("Speed не найден — открой Stats") end
     if spd < zone.speedReq then
-        notify(("Speed мал: %d < %d"):format(spd, zone.speedReq))
-        busy = false; return
+        return fail(("Speed мал: %d < %d"):format(spd, zone.speedReq))
     end
 
-    -- 2) ТП к пету
-    local petPoint = POINTS[zone.pointKey]
-    if not petPoint then
-        notify("Точка "..zone.pointKey.." не задана")
-        busy = false; return
+    -- найти пита по имени
+    local pet = findPet(zone.pet)
+    if not pet then
+        return fail(("Пит не найден: %s"):format(zone.pet))
     end
-    tpToVector(petPoint)
+
+    -- ТП к пету
+    local petPos = posOf(pet)
+    if not petPos then return fail("Нет позиции пита") end
+    tpToVector(petPos)
     task.wait(0.3)
 
-    -- 3) E (сбор)
+    -- E
     pressE()
     task.wait(CFG.collectWait)
 
-    -- 4) ТП на базу
-    local basePoint = POINTS.base
-    if not basePoint then
-        notify("Точка base не задана")
-        busy = false; return
-    end
-    tpToVector(basePoint)
+    -- ТП на базу
+    tpToVector(BASE_POS)
     task.wait(0.3)
 
-    -- 5) E (сдача)
+    -- E (сдача)
     pressE()
     task.wait(0.3)
 
-    -- 6) галочка снимается сразу
+    -- галочка снимается
     zone.used = true
-    notify(("Локация %d: доставлено, галочка снята"):format(zone.id))
+    notify(("Локация %d: %s доставлен, галочка снята"):format(zone.id, zone.pet))
+    setStatus(("Локация %d: доставлено"):format(zone.id))
     busy = false
     if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
 end
@@ -218,7 +245,6 @@ local GUI = Create("ScreenGui", {
 })
 bind(GUI.Destroying:Connect(disconnectAll))
 
--- иконка
 local AD = Create("TextButton", {
     Size=UDim2.fromOffset(56,56), Position=UDim2.new(0,15,0.5,-28),
     BackgroundColor3=T.Bg, Text="NFT", TextColor3=T.Accent, TextSize=15,
@@ -226,7 +252,6 @@ local AD = Create("TextButton", {
 })
 Corner(AD, UDim.new(1,0)); local ADStroke = Stroke(AD, T.Accent, 2)
 
--- главное окно
 local Main = Create("Frame", {
     Size=UDim2.fromOffset(340,500), Position=UDim2.new(0.5,-170,0.5,-250),
     BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
@@ -252,7 +277,6 @@ end
 hookVP()
 bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() task.defer(hookVP); layout() end))
 
--- шапка
 local Header = Create("Frame", {Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main})
 Corner(Header, UDim.new(0,12))
 local Title = Create("TextLabel", {
@@ -273,14 +297,12 @@ local Close = Create("TextButton", {
 })
 Corner(Close, UDim.new(0,6))
 
--- статус координат (живой)
 local posLabel = Create("TextLabel", {
     Size=UDim2.new(1,-20,0,22), Position=UDim2.fromOffset(10,44),
     BackgroundTransparency=1, Text="Позиция: —", TextColor3=T.Accent2, TextSize=12,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
 })
 
--- строка статуса логики
 local statusLabel = Create("TextLabel", {
     Size=UDim2.new(1,-20,0,20), Position=UDim2.fromOffset(10,68),
     BackgroundTransparency=1, Text="Статус: idle", TextColor3=T.Text, TextSize=11,
@@ -288,34 +310,14 @@ local statusLabel = Create("TextLabel", {
 })
 local function setStatus(t) statusLabel.Text = "Статус: "..t end
 
--- кнопка копирования координат
-local copyBtn = Create("TextButton", {
-    Size=UDim2.new(1,-20,0,28), Position=UDim2.fromOffset(10,92),
-    BackgroundColor3=T.Sec, Text="Скопировать координаты в статус",
-    TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamBold,
-    AutoButtonColor=false, Parent=Main
-})
-Corner(copyBtn, UDim.new(0,6))
-bind(copyBtn.MouseButton1Click:Connect(function()
-    local hrp = getHRP()
-    if hrp then
-        local p = hrp.Position
-        local s = ("X=%.1f Y=%.1f Z=%.1f"):format(p.X, p.Y, p.Z)
-        setStatus(s)
-        notify(s)
-    end
-end))
-
--- Speed-строка
 local speedLabel = Create("TextLabel", {
-    Size=UDim2.new(1,-20,0,18), Position=UDim2.fromOffset(10,126),
+    Size=UDim2.new(1,-20,0,18), Position=UDim2.fromOffset(10,92),
     BackgroundTransparency=1, Text="Speed: —", TextColor3=T.Accent2, TextSize=11,
     Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
 })
 
--- контент со списком локаций
 local Content = Create("ScrollingFrame", {
-    Size=UDim2.new(1,-10,1,-200), Position=UDim2.fromOffset(5,150),
+    Size=UDim2.new(1,-10,1,-150), Position=UDim2.fromOffset(5,116),
     BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=2,
     ScrollBarImageColor3=T.Accent, ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
@@ -325,9 +327,8 @@ Create("UIPadding", {PaddingLeft=UDim.new(0,3), PaddingRight=UDim.new(0,3),
     PaddingBottom=UDim.new(0,10), Parent=Content})
 Create("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content})
 
--- кнопка сброса галочек
 local resetBtn = Create("TextButton", {
-    Size=UDim2.new(1,-20,0,32), Position=UDim2.new(0,10,1,-76),
+    Size=UDim2.new(1,-20,0,30), Position=UDim2.new(0,10,1,-40),
     BackgroundColor3=Color3.fromRGB(80,40,40), Text="Сбросить галочки",
     TextColor3=Color3.new(1,1,1), TextSize=12, Font=Enum.Font.GothamBold,
     AutoButtonColor=false, Parent=Main
@@ -337,7 +338,6 @@ Corner(resetBtn, UDim.new(0,8))
 -- ================= СПИСОК ЛОКАЦИЙ =================
 local rows = {}
 local currentSpeed = 0
-
 local function fmtSpeed(n)
     if not n then return "?" end
     if n >= 1000000 then return ("%.1fM"):format(n/1000000) end
@@ -348,40 +348,30 @@ end
 local function refreshList()
     for _, r in ipairs(rows) do r.root:Destroy() end
     rows = {}
-
-    local function isAvailable(zone)
-        return (not zone.used) and currentSpeed >= zone.speedReq
-    end
-
     for _, zone in ipairs(ZONES) do
         if currentSpeed >= zone.speedReq then
-            local avail = isAvailable(zone)
+            local avail = (not zone.used)
             local row = Create("TextButton", {
                 Size=UDim2.new(1,-6,0,42), BackgroundColor3=T.Sec,
                 Text="", AutoButtonColor=false, LayoutOrder=zone.id, Parent=Content
             })
             Corner(row, UDim.new(0,8))
-            if avail then
-                Stroke(row, T.Ok, 1.5, 0.2)
-            end
+            if avail then Stroke(row, T.Ok, 1.5, 0.2) end
 
-            -- галочка
-            local check = Create("TextLabel", {
+            Create("TextLabel", {
                 Size=UDim2.fromOffset(24,24), Position=UDim2.fromOffset(8,9),
                 BackgroundTransparency=1,
                 Text = avail and "✅" or "⬜",
                 TextColor3 = avail and T.Ok or T.Bad, TextSize=16,
                 Font=Enum.Font.GothamBold, Parent=row
             })
-
-            -- название и лимит
-            local nameLbl = Create("TextLabel", {
+            Create("TextLabel", {
                 Size=UDim2.new(1,-100,0,16), Position=UDim2.fromOffset(40,4),
                 BackgroundTransparency=1, Text = ("Локация %d · %s"):format(zone.id, zone.pet),
                 TextColor3 = avail and T.Text or T.Bad, TextSize=12,
                 Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=row
             })
-            local reqLbl = Create("TextLabel", {
+            Create("TextLabel", {
                 Size=UDim2.new(1,-100,0,14), Position=UDim2.fromOffset(40,22),
                 BackgroundTransparency=1,
                 Text = ("Треб. Speed: %s"):format(fmtSpeed(zone.speedReq)),
@@ -389,7 +379,6 @@ local function refreshList()
                 Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=row
             })
 
-            -- кнопка действия
             local act = Create("TextButton", {
                 Size=UDim2.fromOffset(50,24), Position=UDim2.new(1,-58,0,9),
                 BackgroundColor3 = avail and T.Accent or T.Bad,
@@ -410,12 +399,10 @@ local function refreshList()
                     deliverPet(zone)
                 end))
             end
-
             rows[#rows+1] = {root=row, zone=zone}
         end
     end
 end
-
 _G.SNFT_REFRESH_LIST = refreshList
 
 bind(resetBtn.MouseButton1Click:Connect(function()
@@ -424,7 +411,7 @@ bind(resetBtn.MouseButton1Click:Connect(function()
     refreshList()
 end))
 
--- ================= ОБНОВЛЕНИЕ: позиция / Speed / список =================
+-- ================= ОБНОВЛЕНИЕ =================
 local lastSpeedUpdate = 0
 bind(RunService.Heartbeat:Connect(function()
     local hrp = getHRP()
@@ -522,7 +509,6 @@ bind(ThemeBtn.MouseButton1Click:Connect(function()
     applyTheme(); notify("Тема: "..CurrentTheme)
 end))
 
--- ================= INIT =================
 refreshList()
 
 -- ================= CLEANUP =================
@@ -534,4 +520,4 @@ _G.SNFT_PICKER_CLEANUP = function()
     _G.SNFT_REFRESH_LIST = nil
 end
 
-notify("NFT Picker загружен. Открой меню по NFT.")
+notify("NFT Picker загружен. База: 345.7, 3.0, -0.2")
