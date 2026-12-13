@@ -1,8 +1,10 @@
---// ============================================================
---// AD v5.7 + NFT FARM
---// executors: Delta, Xeno -- ПК/мобила
---// ============================================================
-if _G.AD_CLEANUP then pcall(_G.AD_CLEANUP) end
+-- file: steal_nft_picker.lua
+-- executors: Delta, Xeno -- ПК/мобила
+-- логика: показать координаты -> выбрать локацию (галочка) -> ТП к пету -> E
+--         -> если сработало -> ТП на базу -> E -> галочка снимается
+-- флай/автоскан/автосбор выключены.
+
+if _G.SNFT_PICKER_CLEANUP then pcall(_G.SNFT_PICKER_CLEANUP) end
 
 local Players      = game:GetService("Players")
 local UIS          = game:GetService("UserInputService")
@@ -15,93 +17,230 @@ local LP = Players.LocalPlayer
 if not LP then return end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
---// ---------------- THEMES ----------------
+-- ================= ТОЧКИ (заполни по координатам) =================
+-- сюда впиши Vector3.new(X, Y, Z), когда снимешь координаты в игре
+local POINTS = {
+    base        = nil,   -- Vector3.new(x,y,z)
+    pet_zone1   = nil,
+    pet_zone2   = nil,
+    pet_zone3   = nil,
+    pet_zone4   = nil,
+    pet_zone5   = nil,
+    pet_zone6   = nil,
+}
+
+-- ================= ЛОКАЦИИ =================
+local ZONES = {
+    { id=1, pet="Candy Stocking",   speedReq=0,       used=false, pointKey="pet_zone1" },
+    { id=2, pet="Lava Trophy",      speedReq=1500,    used=false, pointKey="pet_zone2" },
+    { id=3, pet="Accordion Monkey", speedReq=8000,    used=false, pointKey="pet_zone3" },
+    { id=4, pet="Red Rose",         speedReq=40000,   used=false, pointKey="pet_zone4" },
+    { id=5, pet="Space Liberty",    speedReq=200000,  used=false, pointKey="pet_zone5" },
+    { id=6, pet="Vampire Coffin",   speedReq=1000000, used=false, pointKey="pet_zone6" },
+}
+
+local CFG = {
+    notify       = true,
+    tpHeight     = 3,
+    eKey         = Enum.KeyCode.E,
+    collectWait  = 1.2,
+    speedRefresh = 2.0,
+}
+_G.SNFT_PICKER = CFG
+
+local function notify(t)
+    if not CFG.notify then return end
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {Title="Steal NFT", Text=t, Duration=2})
+    end)
+end
+
+-- ================= SPEED =================
+local function parseNumber(s)
+    if not s then return nil end
+    s = tostring(s):gsub("%s+", "")
+    local num, suffix = s:match("([%d%.%,]+)%s*([KkMm]?)")
+    if not num then return nil end
+    num = num:gsub(",", "")
+    local v = tonumber(num)
+    if not v then return nil end
+    suffix = (suffix or ""):lower()
+    if suffix == "k" then v = v * 1000
+    elseif suffix == "m" then v = v * 1000000 end
+    return math.floor(v)
+end
+
+local function findSpeedLabel()
+    local pg = LP:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
+            local low = d.Text:lower()
+            if low:find("speed") or low:find("скор") then
+                local n = parseNumber(d.Text)
+                if n then return d, n end
+            end
+        end
+    end
+    return nil
+end
+
+local function readSpeed()
+    local v = LP:GetAttribute("Speed") or LP:GetAttribute("speed")
+    if type(v) == "number" then return math.floor(v) end
+    local char = LP.Character
+    if char then
+        local c = char:GetAttribute("Speed") or char:GetAttribute("speed")
+        if type(c) == "number" then return math.floor(c) end
+    end
+    local _, n = findSpeedLabel()
+    return n
+end
+
+-- ================= ГЕОМЕТРИЯ =================
+local function getHRP()
+    local c = LP.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function tpToVector(v)
+    if not v then return false end
+    local hrp = getHRP()
+    if not hrp then return false end
+    hrp.CFrame = CFrame.new(v + Vector3.new(0, CFG.tpHeight, 0))
+    return true
+end
+
+local function pressE()
+    pcall(function()
+        local vim = game:GetService("VirtualInputManager")
+        vim:SendKeyEvent(true, CFG.eKey.Name, false, game)
+        task.wait(0.08)
+        vim:SendKeyEvent(false, CFG.eKey.Name, false, game)
+    end)
+end
+
+-- ================= ЛОГИКА ДОСТАВКИ =================
+local busy = false
+
+local function deliverPet(zone)
+    if busy then return end
+    busy = true
+
+    local hrp = getHRP()
+    if not hrp then busy = false; return end
+
+    -- 1) проверить Speed
+    local spd = readSpeed()
+    if not spd then
+        notify("Speed не найден — открой вкладку Stats")
+        busy = false; return
+    end
+    if spd < zone.speedReq then
+        notify(("Speed мал: %d < %d"):format(spd, zone.speedReq))
+        busy = false; return
+    end
+
+    -- 2) ТП к пету
+    local petPoint = POINTS[zone.pointKey]
+    if not petPoint then
+        notify("Точка "..zone.pointKey.." не задана")
+        busy = false; return
+    end
+    tpToVector(petPoint)
+    task.wait(0.3)
+
+    -- 3) E (сбор)
+    pressE()
+    task.wait(CFG.collectWait)
+
+    -- 4) ТП на базу
+    local basePoint = POINTS.base
+    if not basePoint then
+        notify("Точка base не задана")
+        busy = false; return
+    end
+    tpToVector(basePoint)
+    task.wait(0.3)
+
+    -- 5) E (сдача)
+    pressE()
+    task.wait(0.3)
+
+    -- 6) галочка снимается сразу
+    zone.used = true
+    notify(("Локация %d: доставлено, галочка снята"):format(zone.id))
+    busy = false
+    if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
+end
+
+-- ================= UI =================
 local Themes = {
-    Purple  = { Accent=Color3.fromRGB(135,80,255),  Accent2=Color3.fromRGB(180,130,255), Bg=Color3.fromRGB(14,14,20),  Sec=Color3.fromRGB(23,23,31), Text=Color3.fromRGB(230,230,235) },
-    Ocean   = { Accent=Color3.fromRGB(0,170,255),   Accent2=Color3.fromRGB(90,200,255),  Bg=Color3.fromRGB(10,16,24),  Sec=Color3.fromRGB(18,26,36), Text=Color3.fromRGB(225,240,250) },
-    Crimson = { Accent=Color3.fromRGB(255,60,90),   Accent2=Color3.fromRGB(255,120,140), Bg=Color3.fromRGB(22,12,16),  Sec=Color3.fromRGB(32,18,22), Text=Color3.fromRGB(250,225,230) },
+    Purple  = { Accent=Color3.fromRGB(135,80,255),  Accent2=Color3.fromRGB(180,130,255), Bg=Color3.fromRGB(14,14,20),  Sec=Color3.fromRGB(23,23,31), Text=Color3.fromRGB(230,230,235), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90) },
+    Ocean   = { Accent=Color3.fromRGB(0,170,255),   Accent2=Color3.fromRGB(90,200,255),  Bg=Color3.fromRGB(10,16,24),  Sec=Color3.fromRGB(18,26,36), Text=Color3.fromRGB(225,240,250), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90) },
+    Crimson = { Accent=Color3.fromRGB(255,60,90),   Accent2=Color3.fromRGB(255,120,140), Bg=Color3.fromRGB(22,12,16),  Sec=Color3.fromRGB(32,18,22), Text=Color3.fromRGB(250,225,230), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90) },
 }
 local ThemeOrder = {"Purple","Ocean","Crimson"}
 local CurrentTheme = "Purple"
 local T = Themes[CurrentTheme]
 
---// ---------------- CLEANUP ----------------
 local conns, tasks, tweens = {}, {}, {}
 local function bind(c) conns[#conns+1]=c; return c end
 local function bindTween(tw) tweens[#tweens+1]=tw; return tw end
-local function bindTask(thread) tasks[#tasks+1]=thread; return thread end
-
+local function bindTask(th) tasks[#tasks+1]=th; return th end
 local function disconnectAll()
-    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-    conns = {}
-    for _, tw in ipairs(tweens) do pcall(function() tw:Cancel() end) end
-    tweens = {}
-    for _, t in ipairs(tasks) do pcall(function() task.cancel(t) end) end
-    tasks = {}
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end; conns={}
+    for _, tw in ipairs(tweens) do pcall(function() tw:Cancel() end) end; tweens={}
+    for _, t in ipairs(tasks) do pcall(function() task.cancel(t) end) end; tasks={}
 end
 
---// ---------------- GUI PARENT ----------------
 local function guiParent()
     if gethui then local ok,h = pcall(gethui) if ok and h then return h end end
     if CoreGui then return CoreGui end
     return PlayerGui
 end
 local PARENT = guiParent()
-local old = PARENT:FindFirstChild("AD_GUI_v57"); if old then old:Destroy() end
-local old2 = PlayerGui:FindFirstChild("AD_GUI_v57"); if old2 then old2:Destroy() end
+local old = PARENT:FindFirstChild("SNFT_PICKER"); if old then old:Destroy() end
+local old2 = PlayerGui:FindFirstChild("SNFT_PICKER"); if old2 then old2:Destroy() end
 
---// ---------------- BUILDERS ----------------
 local function Create(class, props)
-    local o = Instance.new(class)
-    local p = props.Parent
-    for k, v in pairs(props) do if k ~= "Parent" then o[k] = v end end
-    o.Parent = p
-    return o
+    local o = Instance.new(class); local p = props.Parent
+    for k, v in pairs(props) do if k ~= "Parent" then o[k]=v end end
+    o.Parent = p; return o
 end
-local function Corner(p, r) return Create("UICorner", { CornerRadius = r or UDim.new(0,8), Parent=p }) end
-local function Stroke(p, c, th, tr) return Create("UIStroke", { Color=c or T.Accent, Thickness=th or 1, Transparency=tr or 0, Parent=p }) end
-local function Play(o, i, pr) local tw = TweenService:Create(o,i,pr); bindTween(tw); tw:Play(); return tw end
+local function Corner(p, r) return Create("UICorner", {CornerRadius=r or UDim.new(0,8), Parent=p}) end
+local function Stroke(p,c,th,tr) return Create("UIStroke", {Color=c or T.Accent, Thickness=th or 1, Transparency=tr or 0, Parent=p}) end
+local function Play(o,i,pr) local tw=TweenService:Create(o,i,pr); bindTween(tw); tw:Play(); return tw end
 
-local function notify(text)
-    pcall(function()
-        StarterGui:SetCore("SendNotification", {Title="AD", Text=text, Duration=2})
-    end)
-end
-
---// ---------------- GUI ----------------
 local GUI = Create("ScreenGui", {
-    Name="AD_GUI_v57", ResetOnSpawn=false, IgnoreGuiInset=true,
+    Name="SNFT_PICKER", ResetOnSpawn=false, IgnoreGuiInset=true,
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=999999, Parent=PARENT
 })
 bind(GUI.Destroying:Connect(disconnectAll))
 
---// ---- ICON (clamped position) ----
+-- иконка
 local AD = Create("TextButton", {
-    Size=UDim2.fromOffset(52,52), Position=UDim2.new(0,15,0.5,-26),
-    BackgroundColor3=T.Bg, Text="AD", TextColor3=T.Accent, TextSize=17,
+    Size=UDim2.fromOffset(56,56), Position=UDim2.new(0,15,0.5,-28),
+    BackgroundColor3=T.Bg, Text="NFT", TextColor3=T.Accent, TextSize=15,
     Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=GUI
 })
-Corner(AD, UDim.new(1,0))
-local ADStroke = Stroke(AD, T.Accent, 2)
+Corner(AD, UDim.new(1,0)); local ADStroke = Stroke(AD, T.Accent, 2)
 
---// ---- MAIN WINDOW ----
+-- главное окно
 local Main = Create("Frame", {
-    Size=UDim2.fromOffset(340,440), Position=UDim2.new(0.5,-170,0.5,-220),
+    Size=UDim2.fromOffset(340,500), Position=UDim2.new(0.5,-170,0.5,-250),
     BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
 })
-Corner(Main, UDim.new(0,12))
-local MainStroke = Stroke(Main, T.Accent, 1.5, 0.3)
-local MainScale = Create("UIScale", { Scale=1, Parent=Main })
+Corner(Main, UDim.new(0,12)); local MainStroke = Stroke(Main, T.Accent, 1.5, 0.3)
+local MainScale = Create("UIScale", {Scale=1, Parent=Main})
 
--- responsive: UIScale по вьюпорту
 local function layout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800,600)
-    local s = math.clamp(math.min((vp.X-40)/340, (vp.Y-40)/440), 0.5, 1)
+    local s = math.clamp(math.min((vp.X-40)/340, (vp.Y-40)/500), 0.5, 1)
     MainScale.Scale = s
-    local w = 340*s; local h = 440*s
     if not Main:GetAttribute("Dragged") then
-        Main.Position = UDim2.new(0, math.max(5,(vp.X-w)/2), 0, math.max(5,(vp.Y-h)/2))
+        Main.Position = UDim2.new(0, math.max(5,(vp.X-340*s)/2), 0, math.max(5,(vp.Y-500*s)/2))
     end
 end
 layout()
@@ -113,96 +252,217 @@ end
 hookVP()
 bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() task.defer(hookVP); layout() end))
 
---// ---- HEADER ----
-local Header = Create("Frame", { Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main })
+-- шапка
+local Header = Create("Frame", {Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main})
 Corner(Header, UDim.new(0,12))
-
 local Title = Create("TextLabel", {
-    Size=UDim2.new(1,-160,1,0), Position=UDim2.fromOffset(12,0),
-    BackgroundTransparency=1, Text="AD v5.7 · NFT", TextColor3=T.Accent, TextSize=15,
+    Size=UDim2.new(1,-130,1,0), Position=UDim2.fromOffset(12,0), BackgroundTransparency=1,
+    Text="NFT PICKER", TextColor3=T.Accent, TextSize=15,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
 })
-
 local ThemeBtn = Create("TextButton", {
-    Size=UDim2.fromOffset(56,26), Position=UDim2.new(1,-134,0,7),
-    BackgroundColor3=T.Bg, Text="Theme", TextColor3=T.Text, TextSize=11,
-    Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=Header
+    Size=UDim2.fromOffset(56,26), Position=UDim2.new(1,-100,0,7), BackgroundColor3=T.Bg,
+    Text="Theme", TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamBold,
+    AutoButtonColor=false, Parent=Header
 })
 Corner(ThemeBtn, UDim.new(0,6))
-
-local Back = Create("TextButton", {
-    Size=UDim2.fromOffset(30,26), Position=UDim2.new(1,-74,0,7),
-    BackgroundColor3=T.Bg, Text="‹", TextColor3=T.Text, TextSize=20,
-    Font=Enum.Font.GothamBold, Visible=false, AutoButtonColor=false, Parent=Header
-})
-Corner(Back, UDim.new(0,6))
-
 local Close = Create("TextButton", {
-    Size=UDim2.fromOffset(30,26), Position=UDim2.new(1,-40,0,7),
-    BackgroundColor3=T.Bg, Text="×", TextColor3=T.Text, TextSize=18,
-    Font=Enum.Font.Gotham, AutoButtonColor=false, Parent=Header
+    Size=UDim2.fromOffset(30,26), Position=UDim2.new(1,-40,0,7), BackgroundColor3=T.Bg,
+    Text="×", TextColor3=T.Text, TextSize=18, Font=Enum.Font.Gotham,
+    AutoButtonColor=false, Parent=Header
 })
 Corner(Close, UDim.new(0,6))
 
---// ---- CONTENT ----
+-- статус координат (живой)
+local posLabel = Create("TextLabel", {
+    Size=UDim2.new(1,-20,0,22), Position=UDim2.fromOffset(10,44),
+    BackgroundTransparency=1, Text="Позиция: —", TextColor3=T.Accent2, TextSize=12,
+    Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
+})
+
+-- строка статуса логики
+local statusLabel = Create("TextLabel", {
+    Size=UDim2.new(1,-20,0,20), Position=UDim2.fromOffset(10,68),
+    BackgroundTransparency=1, Text="Статус: idle", TextColor3=T.Text, TextSize=11,
+    Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
+})
+local function setStatus(t) statusLabel.Text = "Статус: "..t end
+
+-- кнопка копирования координат
+local copyBtn = Create("TextButton", {
+    Size=UDim2.new(1,-20,0,28), Position=UDim2.fromOffset(10,92),
+    BackgroundColor3=T.Sec, Text="Скопировать координаты в статус",
+    TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamBold,
+    AutoButtonColor=false, Parent=Main
+})
+Corner(copyBtn, UDim.new(0,6))
+bind(copyBtn.MouseButton1Click:Connect(function()
+    local hrp = getHRP()
+    if hrp then
+        local p = hrp.Position
+        local s = ("X=%.1f Y=%.1f Z=%.1f"):format(p.X, p.Y, p.Z)
+        setStatus(s)
+        notify(s)
+    end
+end))
+
+-- Speed-строка
+local speedLabel = Create("TextLabel", {
+    Size=UDim2.new(1,-20,0,18), Position=UDim2.fromOffset(10,126),
+    BackgroundTransparency=1, Text="Speed: —", TextColor3=T.Accent2, TextSize=11,
+    Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
+})
+
+-- контент со списком локаций
 local Content = Create("ScrollingFrame", {
-    Size=UDim2.new(1,-10,1,-50), Position=UDim2.fromOffset(5,45),
+    Size=UDim2.new(1,-10,1,-200), Position=UDim2.fromOffset(5,150),
     BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=2,
     ScrollBarImageColor3=T.Accent, ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
     ElasticBehavior=Enum.ElasticBehavior.Always, Parent=Main
 })
-Create("UIPadding", { PaddingLeft=UDim.new(0,3), PaddingRight=UDim.new(0,3), PaddingBottom=UDim.new(0,10), Parent=Content })
-Create("UIListLayout", { Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content })
+Create("UIPadding", {PaddingLeft=UDim.new(0,3), PaddingRight=UDim.new(0,3),
+    PaddingBottom=UDim.new(0,10), Parent=Content})
+Create("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content})
 
---// ---------------- THEME APPLY ----------------
-local themeTargets = {  -- {obj, prop, key}
-    {AD, "TextColor3", "Accent"},
-    {AD, "BackgroundColor3", "Bg"},
-    {ADStroke, "Color", "Accent"},
-    {Main, "BackgroundColor3", "Bg"},
-    {MainStroke, "Color", "Accent"},
-    {Header, "BackgroundColor3", "Sec"},
-    {Title, "TextColor3", "Accent"},
-    {ThemeBtn, "BackgroundColor3", "Bg"},
-    {ThemeBtn, "TextColor3", "Text"},
-    {Back, "BackgroundColor3", "Bg"},
-    {Back, "TextColor3", "Text"},
-    {Close, "BackgroundColor3", "Bg"},
-    {Close, "TextColor3", "Text"},
-    {Content, "ScrollBarImageColor3", "Accent"},
-}
-local function applyTheme()
-    T = Themes[CurrentTheme]
-    for _, e in ipairs(themeTargets) do
-        local ok = pcall(function() e[1][e[2]] = T[e[3]] end)
+-- кнопка сброса галочек
+local resetBtn = Create("TextButton", {
+    Size=UDim2.new(1,-20,0,32), Position=UDim2.new(0,10,1,-76),
+    BackgroundColor3=Color3.fromRGB(80,40,40), Text="Сбросить галочки",
+    TextColor3=Color3.new(1,1,1), TextSize=12, Font=Enum.Font.GothamBold,
+    AutoButtonColor=false, Parent=Main
+})
+Corner(resetBtn, UDim.new(0,8))
+
+-- ================= СПИСОК ЛОКАЦИЙ =================
+local rows = {}
+local currentSpeed = 0
+
+local function fmtSpeed(n)
+    if not n then return "?" end
+    if n >= 1000000 then return ("%.1fM"):format(n/1000000) end
+    if n >= 1000 then return ("%.1fK"):format(n/1000) end
+    return tostring(n)
+end
+
+local function refreshList()
+    for _, r in ipairs(rows) do r.root:Destroy() end
+    rows = {}
+
+    local function isAvailable(zone)
+        return (not zone.used) and currentSpeed >= zone.speedReq
+    end
+
+    for _, zone in ipairs(ZONES) do
+        if currentSpeed >= zone.speedReq then
+            local avail = isAvailable(zone)
+            local row = Create("TextButton", {
+                Size=UDim2.new(1,-6,0,42), BackgroundColor3=T.Sec,
+                Text="", AutoButtonColor=false, LayoutOrder=zone.id, Parent=Content
+            })
+            Corner(row, UDim.new(0,8))
+            if avail then
+                Stroke(row, T.Ok, 1.5, 0.2)
+            end
+
+            -- галочка
+            local check = Create("TextLabel", {
+                Size=UDim2.fromOffset(24,24), Position=UDim2.fromOffset(8,9),
+                BackgroundTransparency=1,
+                Text = avail and "✅" or "⬜",
+                TextColor3 = avail and T.Ok or T.Bad, TextSize=16,
+                Font=Enum.Font.GothamBold, Parent=row
+            })
+
+            -- название и лимит
+            local nameLbl = Create("TextLabel", {
+                Size=UDim2.new(1,-100,0,16), Position=UDim2.fromOffset(40,4),
+                BackgroundTransparency=1, Text = ("Локация %d · %s"):format(zone.id, zone.pet),
+                TextColor3 = avail and T.Text or T.Bad, TextSize=12,
+                Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=row
+            })
+            local reqLbl = Create("TextLabel", {
+                Size=UDim2.new(1,-100,0,14), Position=UDim2.fromOffset(40,22),
+                BackgroundTransparency=1,
+                Text = ("Треб. Speed: %s"):format(fmtSpeed(zone.speedReq)),
+                TextColor3 = T.Accent2, TextSize=10,
+                Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=row
+            })
+
+            -- кнопка действия
+            local act = Create("TextButton", {
+                Size=UDim2.fromOffset(50,24), Position=UDim2.new(1,-58,0,9),
+                BackgroundColor3 = avail and T.Accent or T.Bad,
+                Text = avail and "ТП" or "—",
+                TextColor3=Color3.new(1,1,1), TextSize=11,
+                Font=Enum.Font.GothamBold, AutoButtonColor=false,
+                Active = avail, Parent=row
+            })
+            Corner(act, UDim.new(0,6))
+
+            if avail then
+                bind(act.MouseButton1Click:Connect(function()
+                    setStatus(("Локация %d → старт"):format(zone.id))
+                    deliverPet(zone)
+                end))
+                bind(row.MouseButton1Click:Connect(function()
+                    setStatus(("Локация %d → старт"):format(zone.id))
+                    deliverPet(zone)
+                end))
+            end
+
+            rows[#rows+1] = {root=row, zone=zone}
+        end
     end
 end
-bind(ThemeBtn.MouseButton1Click:Connect(function()
-    local i = 1
-    for k,v in ipairs(ThemeOrder) do if v == CurrentTheme then i = k; break end end
-    CurrentTheme = ThemeOrder[(i % #ThemeOrder) + 1]
-    applyTheme()
-    notify("Тема: "..CurrentTheme)
+
+_G.SNFT_REFRESH_LIST = refreshList
+
+bind(resetBtn.MouseButton1Click:Connect(function()
+    for _, z in ipairs(ZONES) do z.used = false end
+    notify("Галочки сброшены")
+    refreshList()
 end))
 
---// ---------------- DRAG (threshold) ----------------
+-- ================= ОБНОВЛЕНИЕ: позиция / Speed / список =================
+local lastSpeedUpdate = 0
+bind(RunService.Heartbeat:Connect(function()
+    local hrp = getHRP()
+    if hrp then
+        local p = hrp.Position
+        posLabel.Text = ("Позиция: %.1f, %.1f, %.1f"):format(p.X, p.Y, p.Z)
+    end
+    local now = os.clock()
+    if now - lastSpeedUpdate > CFG.speedRefresh then
+        lastSpeedUpdate = now
+        local spd = readSpeed()
+        if spd then
+            local old = currentSpeed
+            currentSpeed = spd
+            speedLabel.Text = ("Speed: %s"):format(fmtSpeed(spd))
+            if old ~= spd then refreshList() end
+        else
+            speedLabel.Text = "Speed: — (открой Stats)"
+        end
+    end
+end))
+
+-- ================= DRAG / OPEN / CLOSE =================
 local function MakeDraggable(handle, target, markDragged)
     local dragging, dragStart, startPos, moved = false, nil, nil, false
     bind(handle.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true; moved = false
-            dragStart = input.Position; startPos = target.Position
+            dragging=true; moved=false; dragStart=input.Position; startPos=target.Position
         end
     end))
     bind(handle.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
+            dragging=false
         end
     end))
     bind(UIS.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
+            dragging=false
         end
     end))
     bind(UIS.InputChanged:Connect(function(input)
@@ -212,7 +472,7 @@ local function MakeDraggable(handle, target, markDragged)
             if delta.Magnitude > 4 then moved = true end
             if not moved then return end
             target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset+delta.X, startPos.Y.Scale, startPos.Y.Offset+delta.Y)
-            if markDragged and target == Main then Main:SetAttribute("Dragged", true) end
+            if markDragged then Main:SetAttribute("Dragged", true) end
         end
     end))
     return function() return moved end
@@ -220,527 +480,58 @@ end
 local iconMoved = MakeDraggable(AD, AD, false)
 MakeDraggable(Header, Main, true)
 
---// ---------------- OPEN/CLOSE ----------------
 local function openMenu()
-    Main.Visible = true
-    Main.BackgroundTransparency = 1
-    MainScale.Scale = 0.5
+    Main.Visible = true; Main.BackgroundTransparency = 1; MainScale.Scale = 0.5
     Play(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {BackgroundTransparency=0.05})
     Play(MainScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale=1})
+    refreshList()
 end
 local function closeMenu()
     Play(MainScale, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {Scale=0.5})
     Play(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {BackgroundTransparency=1})
-    local th = task.delay(0.2, function()
+    bindTask(task.delay(0.2, function()
         if Main and Main.Parent then
-            Main.Visible = false
-            Main.BackgroundTransparency = 0.05
-            MainScale.Scale = 1
+            Main.Visible=false; Main.BackgroundTransparency=0.05; MainScale.Scale=1
         end
-    end)
-    bindTask(th)
+    end))
 end
-
 bind(AD.MouseButton1Click:Connect(function()
-    if iconMoved() then return end   -- фикс #1: не открывать после drag
+    if iconMoved() then return end
     if Main.Visible then closeMenu() else openMenu() end
 end))
 bind(Close.MouseButton1Click:Connect(closeMenu))
 
---// ============================================================
---// FARM LOGIC (v4)
---// ============================================================
-local CFG = {
-    enabled=false, flySpeed=60, flyAccel=12, flyHeight=10,
-    verticalMul=1.0, maxRange=2500, collectLimit=8,
-    jitter=true, scanTTL=1.5,
+-- ================= ТЕМА =================
+local themeTargets = {
+    {AD,"TextColor3","Accent"},{AD,"BackgroundColor3","Bg"},{ADStroke,"Color","Accent"},
+    {Main,"BackgroundColor3","Bg"},{MainStroke,"Color","Accent"},
+    {Header,"BackgroundColor3","Sec"},{Title,"TextColor3","Accent"},
+    {ThemeBtn,"BackgroundColor3","Bg"},{ThemeBtn,"TextColor3","Text"},
+    {Close,"BackgroundColor3","Bg"},{Close,"TextColor3","Text"},
+    {Content,"ScrollBarImageColor3","Accent"},
 }
-_G.AD_FARM = CFG
-
-local Fly = {Enabled=false, Speed=CFG.flySpeed, Accel=CFG.flyAccel, VerticalMul=CFG.verticalMul,
-             LockRotation=true, SmoothCam=true, FlyHeight=CFG.flyHeight, Target=nil}
-local _attach, _lv, _ao, _conn, _lastVel = nil,nil,nil,nil,Vector3.zero
-local _lastPos, _stuck = nil, 0
-local _buildBusy, _rebuildPending = false, false
-
-local function getHRP() local c=LP.Character return c and c:FindFirstChild("HumanoidRootPart") end
-local function getHum() local c=LP.Character return c and c:FindFirstChildOfClass("Humanoid") end
-
-local function flyDestroy()
-    if _conn then pcall(function() _conn:Disconnect() end); _conn=nil end
-    if _lv then pcall(function() if _lv.Parent then _lv:Destroy() end end); _lv=nil end
-    if _ao then pcall(function() if _ao.Parent then _ao:Destroy() end end); _ao=nil end
-    if _attach then pcall(function() if _attach.Parent then _attach:Destroy() end end); _attach=nil end
-    _lastVel = Vector3.zero
+local function applyTheme()
+    T = Themes[CurrentTheme]
+    for _, e in ipairs(themeTargets) do pcall(function() e[1][e[2]] = T[e[3]] end) end
+    refreshList()
 end
-
-local function flyBuild()
-    if _buildBusy then return false end
-    _buildBusy = true
-    flyDestroy()
-    local ok = pcall(function()
-        local hrp = getHRP(); if not hrp then error("no-hrp") end
-        _attach = Instance.new("Attachment"); _attach.Name="FlyAttach"; _attach.Parent=hrp
-        _lv = Instance.new("LinearVelocity")
-        _lv.Attachment0 = _attach
-        _lv.MaxForce = math.huge
-        _lv.ForceLimitMode = Enum.ForceLimitMode.PerAxis
-        _lv.MaxAxesForce = Vector3.new(1e6,1e6,1e6)
-        _lv.VectorVelocity = Vector3.zero
-        _lv.Parent = hrp
-        if Fly.LockRotation then
-            _ao = Instance.new("AlignOrientation")
-            _ao.Attachment0 = _attach
-            _ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
-            _ao.MaxTorque = math.huge
-            _ao.Responsiveness = 200
-            local cam = workspace.CurrentCamera
-            _ao.CFrame = cam and cam.CFrame.Rotation or CFrame.new()
-            _ao.Parent = hrp
-        end
-    end)
-    _buildBusy = false
-    if not ok then flyDestroy(); return false end
-    return true
-end
-
-local function scheduleRebuild()
-    if _rebuildPending then return end
-    _rebuildPending = true
-    local th = task.delay(0.3, function()
-        _rebuildPending = false
-        if Fly.Enabled and not (_lv and _lv.Parent) then flyBuild() end
-    end)
-    bindTask(th)
-end
-
-local function targetPos(t)
-    if not t then return nil end
-    if typeof(t) == "Vector3" then return t end
-    local ok, pos = pcall(function()
-        if t:IsA("BasePart") then return t.Position end
-        if t:IsA("Model") then return t:GetPivot().Position end
-        if t:IsA("Attachment") then return t.WorldPosition end
-        return nil
-    end)
-    return ok and pos or nil
-end
-
-local function flyTick(dt)
-    if not Fly.Enabled then return end
-    local hrp = getHRP(); if not hrp then return end
-    if not _lv or not _lv.Parent then
-        if not flyBuild() then return end
-        hrp = getHRP(); if not hrp then return end
-    end
-    local hum = getHum()
-    if not hum or hum.Health <= 0 then
-        if _lv and _lv.Parent then _lv.VectorVelocity = Vector3.zero end
-        _lastVel = Vector3.zero
-        return
-    end
-    local cam = workspace.CurrentCamera
-    local tv = Vector3.zero
-    if Fly.Target and Fly.Target.Parent then
-        local tpos = targetPos(Fly.Target)
-        if tpos then
-            local d = tpos - hrp.Position
-            local hd = Vector3.new(d.X,0,d.Z).Magnitude
-            local goal = Vector3.new(tpos.X, tpos.Y + math.clamp(hd,0,Fly.FlyHeight), tpos.Z)
-            local g = goal - hrp.Position
-            if g.Magnitude > 2 then tv = g.Unit * math.min(Fly.Speed, g.Magnitude*3) end
-        end
-    else
-        local mv = hum.MoveDirection
-        local look = cam and cam.CFrame.LookVector or Vector3.new(0,0,-1)
-        if mv.Magnitude > 0.05 then
-            local fwd = Vector3.new(look.X,0,look.Z)
-            fwd = fwd.Magnitude > 0.01 and fwd.Unit or Vector3.new(0,0,-1)
-            local right = Vector3.new(fwd.Z,0,-fwd.X)
-            local flat = Vector3.new(mv.X,0,mv.Z)
-            if flat.Magnitude > 0.01 then flat = flat.Unit end
-            local f = flat:Dot(fwd); local r = flat:Dot(right)
-            local dir = fwd*f + right*r
-            if dir.Magnitude > 0.01 then dir = dir.Unit end
-            tv = dir * Fly.Speed
-            if f > 0.1 then tv = tv + Vector3.new(0, look.Y*Fly.Speed*f*Fly.VerticalMul, 0) end
-        end
-    end
-    local k = math.clamp(dt*Fly.Accel,0,1)
-    _lastVel = _lastVel:Lerp(tv,k)
-    _lv.VectorVelocity = _lastVel
-    if Fly.LockRotation and _ao and _ao.Parent and cam then
-        _ao.CFrame = Fly.SmoothCam and _ao.CFrame:Lerp(cam.CFrame.Rotation, math.clamp(dt*20,0,1)) or cam.CFrame.Rotation
-    end
-end
-
-function Fly.Start()
-    if Fly.Enabled then return end
-    if not flyBuild() then return end
-    Fly.Enabled = true
-    _conn = RunService.RenderStepped:Connect(flyTick)
-end
-function Fly.Stop()
-    Fly.Enabled = false
-    flyDestroy(); Fly.Target = nil
-end
-
-bind(LP.CharacterAdded:Connect(function()
-    _lastPos,_stuck = nil,0; Fly.Target = nil; flyDestroy()
-    if Fly.Enabled then scheduleRebuild() end
-end))
-bind(LP.CharacterRemoving:Connect(function() flyDestroy(); _lastPos,_stuck=nil,0 end))
-
---// ---- scan ----
-local function isPlayerChar(inst)
-    if not inst then return false end
-    local p = inst
-    while p and p ~= workspace do
-        if p:IsA("Model") and Players:GetPlayerFromCharacter(p) then return true end
-        p = p.Parent
-    end
-    return false
-end
-local function promptOwner(pr)
-    local p = pr.Parent; local d = 0
-    while p and p ~= workspace and d < 12 do
-        if p:IsA("BasePart") or p:IsA("Model") then return p end
-        if p:IsA("Attachment") and p.Parent and p.Parent:IsA("BasePart") then return p.Parent end
-        p = p.Parent; d = d + 1
-    end
-end
-
-local _baseCache, _baseTime = nil, 0
-local function findBase()
-    if _baseCache and _baseCache.Parent and os.clock()-_baseTime < 5 then return _baseCache end
-    local weak = {}
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("BasePart") and not isPlayerChar(v) then
-            local n = v.Name:lower()
-            if n=="base" or n:find("basezone") or n:find("deposit") or n:find("sellzone") then
-                _baseCache, _baseTime = v, os.clock(); return v
-            end
-            if n:find("base") then weak[#weak+1]=v end
-        end
-    end
-    local res = weak[1]
-    if not res then
-        for _, v in ipairs(workspace:GetDescendants()) do
-            if v:IsA("SpawnLocation") then res = v; break end
-        end
-    end
-    _baseCache, _baseTime = res, os.clock()
-    return res
-end
-
-local function scorePart(part, basePos)
-    local s = 0
-    for _, k in ipairs({"Rarity","Tier","Price","Value","Worth","Level","Rank"}) do
-        local v = part:GetAttribute(k) or (part.Parent and part.Parent:GetAttribute(k))
-        if type(v)=="number" then s = s + v*10 elseif type(v)=="string" then s = s + #v end
-    end
-    local pos = targetPos(part)
-    if basePos and pos then s = s + (pos-basePos).Magnitude/40 end
-    local pn = (part.Parent and part.Parent.Name or ""):lower()
-    local nm = part.Name:lower()
-    local c = pn.."_"..nm
-    local zn = c:match("zone(%d+)") or c:match("area(%d+)") or c:match("lvl(%d+)")
-    if zn then s = s + tonumber(zn)*8 end
-    if c:find("legend") or c:find("mythic") then s = s + 50 end
-    if c:find("epic") then s = s + 30 end
-    if c:find("rare") then s = s + 15 end
-    return s
-end
-
-local _lastScan, _scanCache, _cacheRange = 0, {}, -1
-local function scanTargets(basePos, hrpPos)
-    local now = os.clock()
-    if _cacheRange == CFG.maxRange and now-_lastScan < CFG.scanTTL and #_scanCache > 0 then
-        local out = {}
-        for _, t in ipairs(_scanCache) do
-            if t.part and t.part.Parent then
-                local pos = targetPos(t.part)
-                if pos then
-                    out[#out+1] = {part=t.part, prompt=t.prompt, kind=t.kind,
-                        score=scorePart(t.part,basePos), dist=(pos-hrpPos).Magnitude}
-                end
-            end
-        end
-        table.sort(out, function(a,b)
-            if math.abs(a.score-b.score)<0.5 then return a.dist<b.dist end
-            return a.score>b.score
-        end)
-        return out
-    end
-    local seen, out = {}, {}
-    local function add(part, prompt, kind)
-        if not part or seen[part] then return end
-        if isPlayerChar(part) then return end
-        local nm = part.Name:lower()
-        if nm:find("base") or nm:find("deposit") then return end
-        seen[part] = true
-        local pos = targetPos(part); if not pos then return end
-        local d = basePos and (pos-basePos).Magnitude or 0
-        if d <= CFG.maxRange then
-            out[#out+1] = {part=part, prompt=prompt, kind=kind,
-                score=scorePart(part,basePos), dist=(pos-hrpPos).Magnitude}
-        end
-    end
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("ProximityPrompt") then add(promptOwner(v), v, "prompt")
-        elseif v:IsA("ClickDetector") then add(promptOwner(v), v, "click")
-        elseif v:IsA("BasePart") then
-            local n = v.Name:lower()
-            local pn = (v.Parent and v.Parent.Name or ""):lower()
-            if n:find("nft") or pn:find("nft") or pn:find("loot") or pn:find("collect")
-               or n:find("token") or n:find("coin") or n:find("rare")
-               or n:find("epic") or n:find("legend") or n:find("mythic")
-               or pn:find("rare") or pn:find("epic") or pn:find("legend")
-               or pn:find("pickup") or pn:find("item") then
-                add(v, v:FindFirstChildOfClass("ProximityPrompt"), "name")
-            end
-        end
-    end
-    table.sort(out, function(a,b)
-        if math.abs(a.score-b.score)<0.5 then return a.dist<b.dist end
-        return a.score>b.score
-    end)
-    _lastScan, _scanCache, _cacheRange = now, out, CFG.maxRange
-    return out
-end
-
-bind(workspace.DescendantAdded:Connect(function(d)
-    if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then _lastScan = 0 end
-    if d:IsA("BasePart") then
-        local pn = (d.Parent and d.Parent.Name or ""):lower()
-        local nm = d.Name:lower()
-        if nm:find("nft") or pn:find("nft") or nm:find("base") or pn:find("base")
-        or nm:find("loot") or pn:find("loot") then
-            _lastScan = 0
-            if nm:find("base") then _baseCache,_baseTime = nil,0 end
-        end
-    end
+bind(ThemeBtn.MouseButton1Click:Connect(function()
+    local i = 1
+    for k,v in ipairs(ThemeOrder) do if v == CurrentTheme then i = k; break end end
+    CurrentTheme = ThemeOrder[(i % #ThemeOrder) + 1]
+    applyTheme(); notify("Тема: "..CurrentTheme)
 end))
 
-local function interact(item)
-    if not item then return false,"no-item" end
-    local obj = item.prompt
-    if obj and obj:IsA("ProximityPrompt") then
-        local ok = pcall(function()
-            obj:InputHoldBegin()
-            task.wait(math.max((obj.HoldDuration or 0)+0.05, 0.1))
-            obj:InputHoldEnd()
-        end)
-        return ok, ok and "prompt" or "prompt-err"
-    end
-    if obj and obj:IsA("ClickDetector") then
-        local ok = pcall(function() fireclickdetector(obj) end)
-        return ok, ok and "click" or "click-err"
-    end
-    if item.part then
-        local cd = item.part:FindFirstChildOfClass("ClickDetector")
-        if not cd and item.part:IsA("Model") then
-            cd = item.part:FindFirstChildWhichIsA("ClickDetector", true)
-        end
-        if cd then
-            local ok = pcall(function() fireclickdetector(cd) end)
-            return ok, ok and "click" or "click-err"
-        end
-    end
-    local ok = pcall(function()
-        local vim = game:GetService("VirtualInputManager")
-        vim:SendKeyEvent(true,"E",false,game); task.wait(0.08)
-        vim:SendKeyEvent(false,"E",false,game)
-    end)
-    return ok, ok and "E" or "E-err"
-end
+-- ================= INIT =================
+refreshList()
 
-local function antiStuck(hrp, dt)
-    if _lastPos and (hrp.Position-_lastPos).Magnitude < 0.6 then
-        _stuck = _stuck + (dt or 0.05)
-        if _stuck > 2.5 then
-            hrp.CFrame = hrp.CFrame + hrp.CFrame.RightVector * 5
-            _stuck = 0
-        end
-    else _stuck = 0 end
-    _lastPos = hrp.Position
-end
-
---// ============================================================
---// FARM UI (в Content)
---// ============================================================
-local function section(name, order)
-    local f = Create("Frame", {Size=UDim2.new(1,-6,0,26), BackgroundTransparency=1,
-        LayoutOrder=order, Parent=Content})
-    Create("TextLabel", {Size=UDim2.new(1,0,1,0), BackgroundTransparency=1,
-        Text=name, TextColor3=T.Accent2, TextSize=12, Font=Enum.Font.GothamBold,
-        TextXAlignment=Enum.TextXAlignment.Left, Parent=f})
-    return f
-end
-
-local function rowSlider(order, labelTxt, min, max, init, fmt, cb)
-    local f = Create("Frame", {Size=UDim2.new(1,-6,0,32), BackgroundColor3=T.Sec,
-        LayoutOrder=order, Parent=Content})
-    Corner(f, UDim.new(0,6))
-    local l = Create("TextLabel", {Size=UDim2.new(1,-16,0,14), Position=UDim2.fromOffset(8,2),
-        BackgroundTransparency=1, Text=fmt(init), TextColor3=T.Text, TextSize=11,
-        Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=f})
-    local bg = Create("Frame", {Size=UDim2.new(1,-16,0,5), Position=UDim2.fromOffset(8,22),
-        BackgroundColor3=Color3.fromRGB(40,40,55), Parent=f})
-    Corner(bg, UDim.new(0,3))
-    local fill = Create("Frame", {Size=UDim2.new((init-min)/(max-min),0,1,0),
-        BackgroundColor3=T.Accent, Parent=bg})
-    Corner(fill, UDim.new(0,3))
-    local btn = Create("TextButton", {Size=UDim2.fromOffset(14,14),
-        Position=UDim2.new((init-min)/(max-min),-7,0,-4.5), BackgroundColor3=Color3.new(1,1,1),
-        Text="", Parent=bg})
-    Corner(btn, UDim.new(1,0))
-    local dragging = false
-    bind(btn.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=true end
-    end))
-    bind(UIS.InputEnded:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=false end
-    end))
-    bind(UIS.InputChanged:Connect(function(i)
-        if not dragging then return end
-        if i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch then
-            if bg.AbsoluteSize.X <= 0 then return end
-            local r = math.clamp((i.Position.X - bg.AbsolutePosition.X)/bg.AbsoluteSize.X, 0, 1)
-            fill.Size = UDim2.new(r,0,1,0)
-            btn.Position = UDim2.new(r,-7,0,-4.5)
-            local v = math.floor(min + r*(max-min))
-            l.Text = fmt(v); cb(v)
-        end
-    end))
-end
-
-local function rowToggle(order, labelTxt, init, cb)
-    local b = Create("TextButton", {Size=UDim2.new(1,-6,0,30), BackgroundColor3=T.Sec,
-        Text="  "..labelTxt, TextColor3=T.Text, TextSize=11, Font=Enum.Font.Gotham,
-        TextXAlignment=Enum.TextXAlignment.Left, AutoButtonColor=false, LayoutOrder=order, Parent=Content})
-    Corner(b, UDim.new(0,6))
-    local state = init
-    local function paint()
-        b.BackgroundColor3 = state and Color3.fromRGB(0,120,80) or T.Sec
-    end
-    paint()
-    bind(b.MouseButton1Click:Connect(function()
-        state = not state; paint(); cb(state)
-    end))
-end
-
-local statusLabel = Create("TextLabel", {Size=UDim2.new(1,-6,0,20), BackgroundTransparency=1,
-    Text="Статус: idle", TextColor3=T.Accent2, TextSize=11, Font=Enum.Font.Gotham,
-    TextXAlignment=Enum.TextXAlignment.Left, LayoutOrder=1000, Parent=Content})
-local function setStatus(txt) statusLabel.Text = "Статус: "..txt end
-
-section("FLY", 1)
-rowSlider(2, "Скорость", 10, 120, CFG.flySpeed, function(v) return "Скорость: "..v end,
-    function(v) CFG.flySpeed=v; Fly.Speed=v end)
-rowSlider(3, "Высота", 2, 40, CFG.flyHeight, function(v) return "Высота: "..v end,
-    function(v) CFG.flyHeight=v; Fly.FlyHeight=v end)
-rowSlider(4, "Дальность", 500, 5000, CFG.maxRange, function(v) return "Дальность: "..v end,
-    function(v) CFG.maxRange=v end)
-rowSlider(5, "Верт. множитель", 1, 30, math.floor(CFG.verticalMul*10),
-    function(v) return ("Верт: %.1f"):format(v/10) end,
-    function(v) CFG.verticalMul=v/10; Fly.VerticalMul=v/10 end)
-
-section("FARM", 10)
-rowSlider(11, "Собрать до базы", 1, 20, CFG.collectLimit,
-    function(v) return "Собрать до базы: "..v end,
-    function(v) CFG.collectLimit=v end)
-rowToggle(12, "Джиттер задержек", CFG.jitter, function(s) CFG.jitter=s end)
-rowToggle(13, "Ручной Fly", false, function(s)
-    if s then Fly.Target=nil; Fly.Start(); setStatus("ручной fly")
-    else Fly.Stop()
-        if CFG.enabled then task.defer(function() if CFG.enabled then Fly.Start() end end) end
-        setStatus("idle")
-    end
-end)
-
-local masterBtn = Create("TextButton", {Size=UDim2.new(1,-6,0,38), BackgroundColor3=Color3.fromRGB(120,30,30),
-    Text="ВКЛЮЧИТЬ ФАРМ", TextColor3=Color3.new(1,1,1), TextSize=13, Font=Enum.Font.GothamBold,
-    AutoButtonColor=false, LayoutOrder=500, Parent=Content})
-Corner(masterBtn, UDim.new(0,8))
-
---// ============================================================
---// FARM LOOP
---// ============================================================
-local running = false
-local function waitFlight(target, maxTime)
-    local t0 = os.clock()
-    while os.clock()-t0 < maxTime do
-        if not CFG.enabled then return false end
-        local hrp = getHRP()
-        if not hrp or not target or not target.Parent then return false end
-        local tp = targetPos(target)
-        if tp and (tp-hrp.Position).Magnitude < 7 then return true end
-        antiStuck(hrp,0.05); task.wait(0.05)
-    end
-    return false
-end
-
-local function farmLoop()
-    while CFG.enabled do
-        task.wait(0.1)
-        local hrp = getHRP(); if not hrp then task.wait(0.5); continue end
-        if not Fly.Enabled then Fly.Start() end
-        local base = findBase()
-        local basePos = base and targetPos(base) or nil
-        local targets = scanTargets(basePos, hrp.Position)
-        setStatus(("сбор | целей %d"):format(#targets))
-        local collected = 0
-        for _, item in ipairs(targets) do
-            if not CFG.enabled then break end
-            if collected >= CFG.collectLimit then break end
-            Fly.Target = item.part
-            waitFlight(item.part, 6)
-            Fly.Target = nil
-            if CFG.enabled then
-                local ok, how = interact(item)
-                setStatus(("сбор | %s→%s"):format(item.kind or "?", how or "?"))
-                task.wait(CFG.jitter and (0.15+math.random()*0.2) or 0.15)
-                collected = collected + 1
-            end
-        end
-        if base and CFG.enabled then
-            setStatus("база")
-            Fly.Target = base
-            waitFlight(base, 8)
-            Fly.Target = nil
-            if CFG.enabled then interact({part=base}) end
-            task.wait(0.3)
-        end
-        task.wait(0.4)
-    end
-    running = false
-end
-
-bind(masterBtn.MouseButton1Click:Connect(function()
-    CFG.enabled = not CFG.enabled
-    masterBtn.Text = CFG.enabled and "ВЫКЛЮЧИТЬ ФАРМ" or "ВКЛЮЧИТЬ ФАРМ"
-    masterBtn.BackgroundColor3 = CFG.enabled and Color3.fromRGB(30,120,60) or Color3.fromRGB(120,30,30)
-    if CFG.enabled then
-        if not running then running=true; bindTask(task.spawn(farmLoop)) end
-        notify("Фарм запущен")
-    else
-        Fly.Stop()
-        _lastScan,_scanCache,_cacheRange = 0,{},-1
-        _baseCache,_baseTime = nil,0
-        setStatus("idle")
-        notify("Фарм остановлен")
-    end
-end))
-
---// ---------------- CLEANUP ----------------
-_G.AD_CLEANUP = function()
-    CFG.enabled = false
-    pcall(function() Fly.Stop() end)
+-- ================= CLEANUP =================
+_G.SNFT_PICKER_CLEANUP = function()
     disconnectAll()
     pcall(function() if GUI then GUI:Destroy() end end)
-    _G.AD_FARM = nil
-    _G.AD_CLEANUP = nil
+    _G.SNFT_PICKER = nil
+    _G.SNFT_PICKER_CLEANUP = nil
+    _G.SNFT_REFRESH_LIST = nil
 end
 
-notify("AD v5.7 loaded")
+notify("NFT Picker загружен. Открой меню по NFT.")
