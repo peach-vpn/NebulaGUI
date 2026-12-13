@@ -1,5 +1,5 @@
--- file: steal_nft_picker.lua -- executors: Delta, Xeno
-if _G.SNFT_PICKER_CLEANUP then pcall(_G.SNFT_PICKER_CLEANUP) end
+-- file: steal_nft_final.lua -- executors: Delta, Xeno
+if _G.SNFT_CLEANUP then pcall(_G.SNFT_CLEANUP) end
 
 local Players      = game:GetService("Players")
 local UIS          = game:GetService("UserInputService")
@@ -10,17 +10,8 @@ local LP = Players.LocalPlayer
 if not LP then return end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
--- ================= БАЗА =================
 local BASE_POS    = Vector3.new(345.7, 3.0, -0.2)
 local BASE_RADIUS = 60
-
--- ================= ЗОНЫ =================
--- точка спавна зоны (для StreamingEnabled): если пусто — ТП сразу к пету
-local ZONE_COORDS = {
-    -- [1] = Vector3.new(x,y,z),
-    -- [2] = Vector3.new(x,y,z),
-    -- ...
-}
 
 local ZONES = {
     { id=1, pet="Candy Stocking",   key="stocking",  speedReq=0,       used=false },
@@ -32,12 +23,14 @@ local ZONES = {
 }
 
 local CFG = {
-    notify=true, tpHeight=3, eKey=Enum.KeyCode.E,
-    collectWait=1.2, speedRefresh=2.0,
+    notify=true, tpHeight=3,
+    collectWait=0.8, speedRefresh=2.0,
     manualSpeed=nil, useManual=false,
-    zoneLoadWait=0.8,
+    promptRadius=500,
+    flySpeed=100, speedHack=16,
+    flyEnabled=false, speedHackEnabled=false, noclipEnabled=false,
 }
-_G.SNFT_PICKER = CFG
+_G.SNFT_FINAL = CFG
 
 local function notify(t)
     pcall(function()
@@ -45,7 +38,44 @@ local function notify(t)
     end)
 end
 
--- ================= SPEED =================
+-- ================= E-РАДИУС (лучший способ) =================
+-- 1) MaxActivationDistance=500 + HoldDuration=0 + без LoS — расширяет радиус клиента
+-- 2) прямой InputHoldBegin — работает даже если сервер игнорирует дистанцию
+local function patchPrompt(pr)
+    pcall(function()
+        pr.MaxActivationDistance = CFG.promptRadius
+        pr.HoldDuration = 0
+        pr.RequiresLineOfSight = false
+        pr.ClickablePrompt = true
+    end)
+end
+
+for _, v in ipairs(workspace:GetDescendants()) do
+    if v:IsA("ProximityPrompt") then patchPrompt(v) end
+end
+workspace.DescendantAdded:Connect(function(d)
+    if d:IsA("ProximityPrompt") then patchPrompt(d) end
+end)
+
+local function firePrompt(pr)
+    if not pr then return false end
+    local ok = pcall(function()
+        pr:InputHoldBegin()
+        task.wait(0.05)
+        pr:InputHoldEnd()
+    end)
+    return ok
+end
+
+local function pressE()
+    pcall(function()
+        local vim = game:GetService("VirtualInputManager")
+        vim:SendKeyEvent(true, "E", false, game); task.wait(0.08)
+        vim:SendKeyEvent(false, "E", false, game)
+    end)
+end
+
+-- ================= SPEED ЧТЕНИЕ =================
 local function parseNumber(s)
     if not s then return nil end
     s = tostring(s):gsub("%s+","")
@@ -58,7 +88,7 @@ local function parseNumber(s)
     return math.floor(v)
 end
 
-local function readSpeed()
+local function readGameSpeed()
     if CFG.useManual and CFG.manualSpeed then return CFG.manualSpeed end
     local v = LP:GetAttribute("Speed") or LP:GetAttribute("speed")
     if type(v)=="number" then return math.floor(v) end
@@ -86,6 +116,10 @@ local function getHRP()
     local c = LP.Character
     return c and c:FindFirstChild("HumanoidRootPart")
 end
+local function getHum()
+    local c = LP.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
 
 local function posOf(inst)
     if not inst then return nil end
@@ -107,15 +141,6 @@ local function tpToVector(v)
     return true
 end
 
-local function pressE()
-    pcall(function()
-        local vim = game:GetService("VirtualInputManager")
-        vim:SendKeyEvent(true, CFG.eKey.Name, false, game)
-        task.wait(0.08)
-        vim:SendKeyEvent(false, CFG.eKey.Name, false, game)
-    end)
-end
-
 local function isNearBase(pos)
     if not pos then return false end
     return (pos - BASE_POS).Magnitude < BASE_RADIUS
@@ -133,6 +158,14 @@ local function hasInteraction(v)
     return false
 end
 
+local function getPromptOf(v)
+    if v:IsA("BasePart") then
+        return v:FindFirstChildOfClass("ProximityPrompt")
+    elseif v:IsA("Model") then
+        return v:FindFirstChildWhichIsA("ProximityPrompt", true)
+    end
+end
+
 local function findPet(keyword)
     local kw = (keyword or ""):lower()
     local hrp = getHRP()
@@ -144,27 +177,24 @@ local function findPet(keyword)
         if not p then return nil end
         if isNearBase(p) then return nil end
         local sc = 0
-        if v:IsA("BasePart") then
-            if v:FindFirstChildOfClass("ProximityPrompt") then sc = sc + 100 end
-            if v:FindFirstChildOfClass("ClickDetector")   then sc = sc + 50  end
-        elseif v:IsA("Model") then
-            if v:FindFirstChildWhichIsA("ProximityPrompt", true) then sc = sc + 80 end
-        end
+        if hasInteraction(v) then sc = sc + 100 end
         sc = sc - (p - hpos).Magnitude / 500
         return sc
     end
 
-    -- 1) по имени
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if (v:IsA("BasePart") or v:IsA("Model")) and kw ~= ""
-        and (v.Name or ""):lower():find(kw, 1, true) then
-            local s = scoreOf(v)
-            if s and s > bestScore then best, bestScore = v, s end
+    -- сначала по ключу
+    if kw ~= "" then
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if (v:IsA("BasePart") or v:IsA("Model"))
+            and (v.Name or ""):lower():find(kw, 1, true) then
+                local s = scoreOf(v)
+                if s and s > bestScore then best, bestScore = v, s end
+            end
         end
+        if best then return best end
     end
-    if best then return best end
 
-    -- 2) любой интерактивный объект вне базы
+    -- фолбэк: любой интерактивный вне базы
     for _, v in ipairs(workspace:GetDescendants()) do
         if (v:IsA("BasePart") or v:IsA("Model")) and hasInteraction(v) then
             local s = scoreOf(v)
@@ -174,7 +204,7 @@ local function findPet(keyword)
     return best
 end
 
--- ================= ДОСТАВКА =================
+-- ================= ДОСТАВКА (удалённый E) =================
 local busy = false
 local setStatus = function(_) end
 
@@ -183,26 +213,45 @@ local function deliverPet(zone)
     busy = true
     local function fail(m) setStatus(m); notify(m); busy=false end
 
-    local spd = readSpeed()
+    local spd = readGameSpeed()
     if not spd then return fail("Speed не задан — введи вручную") end
     if spd < zone.speedReq then return fail(("Speed %d < %d"):format(spd, zone.speedReq)) end
-
-    -- если известна точка зоны — сначала ТП туда (лечит StreamingEnabled)
-    local zc = ZONE_COORDS[zone.id]
-    if zc then
-        tpToVector(zc); task.wait(CFG.zoneLoadWait)
-    end
 
     local pet = findPet(zone.key)
     if not pet then return fail(("Пит '%s' не найден"):format(zone.pet)) end
     local pp = posOf(pet)
     if not pp then return fail("Нет позиции пита") end
 
-    tpToVector(pp); task.wait(0.3)
-    pressE(); task.wait(CFG.collectWait)
+    -- удалённый сбор: firePrompt работает в радиусе promptRadius без вплотную ТП
+    local pr = getPromptOf(pet)
+    local collected = false
+    if pr then
+        collected = firePrompt(pr)
+        if not collected then
+            -- фолбэк: ТП вплотную + E
+            tpToVector(pp); task.wait(0.2)
+            pressE()
+        end
+    else
+        tpToVector(pp); task.wait(0.2)
+        pressE()
+    end
+    task.wait(CFG.collectWait)
 
+    -- на базу
     tpToVector(BASE_POS); task.wait(0.3)
-    pressE(); task.wait(0.3)
+    -- база может быть через prompt — попробуем найти рядом с BASE_POS
+    local baseFired = false
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("ProximityPrompt") then
+            local p = posOf(v.Parent)
+            if p and (p - BASE_POS).Magnitude < 40 then
+                firePrompt(v); baseFired = true; break
+            end
+        end
+    end
+    if not baseFired then pressE() end
+    task.wait(0.3)
 
     zone.used = true
     notify(("Локация %d OK: %s"):format(zone.id, zone.pet))
@@ -211,11 +260,177 @@ local function deliverPet(zone)
     if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
 end
 
+-- ================= FLY + NOCLIP =================
+local Fly = {Enabled=false, Speed=CFG.flySpeed, Accel=12, VerticalMul=1.0,
+             LockRotation=true, SmoothCam=true, Target=nil}
+local _attach, _lv, _ao, _conn, _lastVel = nil,nil,nil,nil,Vector3.zero
+local _buildBusy = false
+
+local function flyDestroy()
+    if _conn then pcall(function() _conn:Disconnect() end); _conn=nil end
+    if _lv then pcall(function() if _lv.Parent then _lv:Destroy() end end); _lv=nil end
+    if _ao then pcall(function() if _ao.Parent then _ao:Destroy() end end); _ao=nil end
+    if _attach then pcall(function() if _attach.Parent then _attach:Destroy() end end); _attach=nil end
+    _lastVel = Vector3.zero
+end
+
+local function flyBuild()
+    if _buildBusy then return false end
+    _buildBusy = true; flyDestroy()
+    local ok = pcall(function()
+        local hrp = getHRP(); if not hrp then error("no-hrp") end
+        _attach = Instance.new("Attachment"); _attach.Name="FlyAttach"; _attach.Parent=hrp
+        _lv = Instance.new("LinearVelocity")
+        _lv.Attachment0=_attach; _lv.MaxForce=math.huge
+        _lv.ForceLimitMode=Enum.ForceLimitMode.PerAxis
+        _lv.MaxAxesForce=Vector3.new(1e6,1e6,1e6); _lv.VectorVelocity=Vector3.zero
+        _lv.Parent=hrp
+        if Fly.LockRotation then
+            _ao = Instance.new("AlignOrientation")
+            _ao.Attachment0=_attach; _ao.Mode=Enum.OrientationAlignmentMode.OneAttachment
+            _ao.MaxTorque=math.huge; _ao.Responsiveness=200
+            local cam = workspace.CurrentCamera
+            _ao.CFrame = cam and cam.CFrame.Rotation or CFrame.new()
+            _ao.Parent=hrp
+        end
+    end)
+    _buildBusy = false
+    if not ok then flyDestroy(); return false end
+    return true
+end
+
+local function flyTick(dt)
+    if not Fly.Enabled then return end
+    local hrp = getHRP(); if not hrp then return end
+    if not _lv or not _lv.Parent then
+        if not flyBuild() then return end
+        hrp = getHRP(); if not hrp then return end
+    end
+    local hum = getHum()
+    if not hum or hum.Health <= 0 then
+        if _lv and _lv.Parent then _lv.VectorVelocity = Vector3.zero end
+        _lastVel = Vector3.zero; return
+    end
+    local cam = workspace.CurrentCamera
+    local tv = Vector3.zero
+    if Fly.Target and Fly.Target.Parent then
+        local tpos = posOf(Fly.Target)
+        if tpos then
+            local d = tpos - hrp.Position
+            local hd = Vector3.new(d.X,0,d.Z).Magnitude
+            local goal = Vector3.new(tpos.X, tpos.Y+math.clamp(hd,0,10), tpos.Z)
+            local g = goal - hrp.Position
+            if g.Magnitude > 2 then tv = g.Unit * math.min(Fly.Speed, g.Magnitude*3) end
+        end
+    else
+        local mv = hum.MoveDirection
+        local look = cam and cam.CFrame.LookVector or Vector3.new(0,0,-1)
+        if mv.Magnitude > 0.05 then
+            local fwd = Vector3.new(look.X,0,look.Z)
+            fwd = fwd.Magnitude>0.01 and fwd.Unit or Vector3.new(0,0,-1)
+            local right = Vector3.new(fwd.Z,0,-fwd.X)
+            local flat = Vector3.new(mv.X,0,mv.Z)
+            if flat.Magnitude>0.01 then flat=flat.Unit end
+            local f=flat:Dot(fwd); local r=flat:Dot(right)
+            local dir = fwd*f + right*r
+            if dir.Magnitude>0.01 then dir=dir.Unit end
+            tv = dir*Fly.Speed
+            if f>0.1 then tv = tv + Vector3.new(0, look.Y*Fly.Speed*f*Fly.VerticalMul, 0) end
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then tv = tv + Vector3.new(0,Fly.Speed,0) end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then tv = tv - Vector3.new(0,Fly.Speed,0) end
+        else
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then tv = tv + Vector3.new(0,Fly.Speed,0) end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then tv = tv - Vector3.new(0,Fly.Speed,0) end
+        end
+    end
+    local k = math.clamp(dt*Fly.Accel,0,1)
+    _lastVel = _lastVel:Lerp(tv,k); _lv.VectorVelocity=_lastVel
+    if Fly.LockRotation and _ao and _ao.Parent and cam then
+        _ao.CFrame = Fly.SmoothCam and _ao.CFrame:Lerp(cam.CFrame.Rotation, math.clamp(dt*20,0,1)) or cam.CFrame.Rotation
+    end
+end
+
+-- ================= NOCLIP =================
+local _noclipParts = {}
+local function setNoclip(on)
+    local char = LP.Character
+    if not char then return end
+    if on then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") then
+                if _noclipParts[p] == nil then _noclipParts[p] = p.CanCollide end
+                p.CanCollide = false
+            end
+        end
+    else
+        for p, orig in pairs(_noclipParts) do
+            if p and p.Parent then p.CanCollide = orig end
+        end
+        _noclipParts = {}
+    end
+end
+
+-- noclip для новых частей при флае (например, при респавне)
+local _charConn
+local function watchChar(char)
+    if _charConn then _charConn:Disconnect(); _charConn = nil end
+    if not char then return end
+    _charConn = char.DescendantAdded:Connect(function(d)
+        if Fly.Enabled and d:IsA("BasePart") then
+            _noclipParts[d] = d.CanCollide
+            d.CanCollide = false
+        end
+    end)
+end
+
+function Fly.Start()
+    if Fly.Enabled then return end
+    if not flyBuild() then return end
+    Fly.Enabled = true
+    CFG.flyEnabled = true
+    _conn = RunService.RenderStepped:Connect(flyTick)
+    setNoclip(true); CFG.noclipEnabled = true
+    watchChar(LP.Character)
+end
+function Fly.Stop()
+    Fly.Enabled = false
+    CFG.flyEnabled = false
+    flyDestroy(); Fly.Target = nil
+    setNoclip(false); CFG.noclipEnabled = false
+    if _charConn then _charConn:Disconnect(); _charConn = nil end
+end
+
+LP.CharacterAdded:Connect(function(char)
+    setNoclip(false)
+    _noclipParts = {}
+    if Fly.Enabled then
+        task.wait(0.3)
+        if Fly.Enabled then flyBuild(); setNoclip(true); watchChar(char) end
+    end
+end)
+LP.CharacterRemoving:Connect(function()
+    setNoclip(false)
+    _noclipParts = {}
+    flyDestroy()
+end)
+
+-- ================= SPEED HACK =================
+local function applySpeedHack()
+    local hum = getHum()
+    if not hum then return end
+    if CFG.speedHackEnabled then
+        hum.WalkSpeed = CFG.speedHack
+    else
+        hum.WalkSpeed = 16
+    end
+end
+
 -- ================= UI =================
 local T = {
     Accent=Color3.fromRGB(0,170,255), Accent2=Color3.fromRGB(90,200,255),
     Bg=Color3.fromRGB(12,14,20), Sec=Color3.fromRGB(22,26,36),
     Text=Color3.fromRGB(230,235,245), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90),
+    Warn=Color3.fromRGB(220,140,40),
 }
 local conns, tasks = {}, {}
 local function bind(c) conns[#conns+1]=c; return c end
@@ -232,7 +447,7 @@ local function guiParent()
 end
 local PARENT = guiParent()
 for _, p in ipairs({PARENT, PlayerGui}) do
-    local o = p:FindFirstChild("SNFT_PICKER"); if o then o:Destroy() end
+    local o = p:FindFirstChild("SNFT_FINAL"); if o then o:Destroy() end
 end
 
 local function Create(class, props)
@@ -242,7 +457,7 @@ local function Create(class, props)
 end
 local function Corner(p, r) return Create("UICorner", {CornerRadius=r or UDim.new(0,8), Parent=p}) end
 
-local GUI = Create("ScreenGui", {Name="SNFT_PICKER", ResetOnSpawn=false,
+local GUI = Create("ScreenGui", {Name="SNFT_FINAL", ResetOnSpawn=false,
     IgnoreGuiInset=true, ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
     DisplayOrder=999999, Parent=PARENT})
 bind(GUI.Destroying:Connect(disconnectAll))
@@ -254,8 +469,8 @@ local Icon = Create("TextButton", {Size=UDim2.fromOffset(56,56),
 Corner(Icon, UDim.new(1,0))
 Create("UIStroke", {Color=T.Accent, Thickness=2, Parent=Icon})
 
-local Main = Create("Frame", {Size=UDim2.fromOffset(340,540),
-    Position=UDim2.new(0.5,-170,0.5,-270), BackgroundColor3=T.Bg,
+local Main = Create("Frame", {Size=UDim2.fromOffset(340,600),
+    Position=UDim2.new(0.5,-170,0.5,-300), BackgroundColor3=T.Bg,
     Visible=false, ClipsDescendants=true, Parent=GUI})
 Corner(Main, UDim.new(0,12))
 Create("UIStroke", {Color=T.Accent, Thickness=1.5, Transparency=0.3, Parent=Main})
@@ -264,10 +479,10 @@ local MainScale = Create("UIScale", {Scale=1, Parent=Main})
 local function layout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800,600)
-    local s = math.clamp(math.min((vp.X-40)/340, (vp.Y-40)/540), 0.5, 1)
+    local s = math.clamp(math.min((vp.X-40)/340, (vp.Y-40)/600), 0.5, 1)
     MainScale.Scale = s
     if not Main:GetAttribute("Dragged") then
-        Main.Position = UDim2.new(0, math.max(5,(vp.X-340*s)/2), 0, math.max(5,(vp.Y-540*s)/2))
+        Main.Position = UDim2.new(0, math.max(5,(vp.X-340*s)/2), 0, math.max(5,(vp.Y-600*s)/2))
     end
 end
 layout()
@@ -287,36 +502,106 @@ end))
 local Header = Create("Frame", {Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main})
 Corner(Header, UDim.new(0,12))
 Create("TextLabel", {Size=UDim2.new(1,-60,1,0), Position=UDim2.fromOffset(12,0),
-    BackgroundTransparency=1, Text="NFT PICKER v3", TextColor3=T.Accent, TextSize=15,
+    BackgroundTransparency=1, Text="NFT FARM v4", TextColor3=T.Accent, TextSize=15,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header})
 local Close = Create("TextButton", {Size=UDim2.fromOffset(30,26),
     Position=UDim2.new(1,-40,0,7), BackgroundColor3=T.Bg, Text="×",
     TextColor3=T.Text, TextSize=18, Font=Enum.Font.Gotham, AutoButtonColor=false, Parent=Header})
 Corner(Close, UDim.new(0,6))
 
-local posLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,22),
+local posLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,20),
     Position=UDim2.fromOffset(10,44), BackgroundTransparency=1,
     Text="Позиция: —", TextColor3=T.Accent2, TextSize=12,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
 
-local statusLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,20),
-    Position=UDim2.fromOffset(10,68), BackgroundTransparency=1,
+local statusLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,18),
+    Position=UDim2.fromOffset(10,64), BackgroundTransparency=1,
     Text="Статус: idle", TextColor3=T.Text, TextSize=11,
     Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
 setStatus = function(t) statusLabel.Text = "Статус: "..t end
 
--- Speed manual
+-- ==== SLIDER FACTORY ====
+local function slider(y, labelTxt, min, max, init, fmt, cb)
+    local l = Create("TextLabel", {Size=UDim2.new(1,-28,0,14),
+        Position=UDim2.fromOffset(10,y), BackgroundTransparency=1,
+        Text=fmt(init), TextColor3=T.Text, TextSize=11,
+        Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
+    local bg = Create("Frame", {Size=UDim2.new(1,-28,0,5),
+        Position=UDim2.fromOffset(10,y+16),
+        BackgroundColor3=Color3.fromRGB(45,45,60), Parent=Main})
+    Corner(bg, UDim.new(0,3))
+    local fill = Create("Frame", {Size=UDim2.new((init-min)/(max-min),0,1,0),
+        BackgroundColor3=T.Accent, Parent=bg})
+    Corner(fill, UDim.new(0,3))
+    local btn = Create("TextButton", {Size=UDim2.fromOffset(14,14),
+        Position=UDim2.new((init-min)/(max-min),-7,0,-4.5),
+        BackgroundColor3=Color3.new(1,1,1), Text="", Parent=bg})
+    Corner(btn, UDim.new(1,0))
+    local dragging = false
+    bind(btn.InputBegan:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=true end
+    end))
+    bind(UIS.InputEnded:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=false end
+    end))
+    bind(UIS.InputChanged:Connect(function(i)
+        if not dragging then return end
+        if i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch then
+            if bg.AbsoluteSize.X <= 0 then return end
+            local r = math.clamp((i.Position.X - bg.AbsolutePosition.X)/bg.AbsoluteSize.X, 0, 1)
+            fill.Size = UDim2.new(r,0,1,0); btn.Position = UDim2.new(r,-7,0,-4.5)
+            local v = math.floor(min + r*(max-min))
+            l.Text = fmt(v); cb(v)
+        end
+    end))
+end
+
+-- ==== TOGGLE FACTORY ====
+local function toggle(y, labelTxt, init, cb)
+    local b = Create("TextButton", {Size=UDim2.new(1,-28,0,28),
+        Position=UDim2.fromOffset(10,y), BackgroundColor3=T.Sec,
+        Text="  "..labelTxt, TextColor3=T.Text, TextSize=11,
+        Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+        AutoButtonColor=false, Parent=Main})
+    Corner(b, UDim.new(0,6))
+    local state = init
+    local function paint() b.BackgroundColor3 = state and Color3.fromRGB(0,120,80) or T.Sec end
+    paint()
+    bind(b.MouseButton1Click:Connect(function()
+        state = not state; paint(); cb(state)
+    end))
+end
+
+-- ==== КОНТРОЛЫ ====
+slider(88, "Fly Speed", 10, 1000, CFG.flySpeed,
+    function(v) return "Fly Speed: "..v end,
+    function(v) CFG.flySpeed=v; Fly.Speed=v end)
+
+slider(120, "SpeedHack", 16, 1000, CFG.speedHack,
+    function(v) return "SpeedHack: "..v end,
+    function(v) CFG.speedHack=v; if CFG.speedHackEnabled then applySpeedHack() end end)
+
+toggle(154, "Fly (авто noclip)", false, function(s)
+    if s then Fly.Start() else Fly.Stop() end
+end)
+
+toggle(186, "SpeedHack", false, function(s)
+    CFG.speedHackEnabled = s
+    applySpeedHack()
+end)
+
+-- Speed вручную (для проверки зон)
 local speedLbl = Create("TextLabel", {Size=UDim2.new(0,50,0,18),
-    Position=UDim2.fromOffset(10,92), BackgroundTransparency=1,
+    Position=UDim2.fromOffset(10,220), BackgroundTransparency=1,
     Text="Speed:", TextColor3=T.Accent2, TextSize=11, Font=Enum.Font.Gotham,
     TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
 local speedBox = Create("TextBox", {Size=UDim2.new(0,90,0,20),
-    Position=UDim2.fromOffset(55,90), BackgroundColor3=T.Sec,
+    Position=UDim2.fromOffset(55,218), BackgroundColor3=T.Sec,
     Text="", PlaceholderText="напр. 1500", PlaceholderColor3=Color3.fromRGB(120,120,130),
     TextColor3=T.Text, TextSize=11, Font=Enum.Font.Gotham, ClearTextOnFocus=false, Parent=Main})
 Corner(speedBox, UDim.new(0,4))
 local speedOK = Create("TextButton", {Size=UDim2.new(0,44,0,20),
-    Position=UDim2.fromOffset(150,90), BackgroundColor3=T.Accent, Text="OK",
+    Position=UDim2.fromOffset(150,218), BackgroundColor3=T.Accent, Text="OK",
     TextColor3=Color3.new(1,1,1), TextSize=11, Font=Enum.Font.GothamBold,
     AutoButtonColor=false, Parent=Main})
 Corner(speedOK, UDim.new(0,4))
@@ -326,20 +611,18 @@ bind(speedOK.MouseButton1Click:Connect(function()
         CFG.manualSpeed = n; CFG.useManual = true
         notify("Speed вручную: "..n)
         if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
-    else
-        notify("Не число: "..speedBox.Text)
-    end
+    else notify("Не число: "..speedBox.Text) end
 end))
 
--- diagnostics
 local diagBtn = Create("TextButton", {Size=UDim2.new(0,120,0,20),
-    Position=UDim2.fromOffset(200,90), BackgroundColor3=Color3.fromRGB(60,30,60),
+    Position=UDim2.fromOffset(200,218), BackgroundColor3=Color3.fromRGB(60,30,60),
     Text="Диагностика", TextColor3=Color3.new(1,1,1), TextSize=11,
     Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=Main})
 Corner(diagBtn, UDim.new(0,4))
 
-local diagFrame = Create("Frame", {Size=UDim2.new(1,-20,0,260),
-    Position=UDim2.fromOffset(10,120), BackgroundColor3=T.Sec,
+-- diagnostics frame
+local diagFrame = Create("Frame", {Size=UDim2.new(1,-20,0,240),
+    Position=UDim2.fromOffset(10,246), BackgroundColor3=T.Sec,
     Visible=false, Parent=Main})
 Corner(diagFrame, UDim.new(0,6))
 local diagBox = Create("ScrollingFrame", {Size=UDim2.new(1,-10,1,-30),
@@ -361,15 +644,13 @@ local function diagAdd(txt, color)
         AutomaticSize=Enum.AutomaticSize.Y, Parent=diagBox})
 end
 
-local function runDiagnostics()
+bind(diagBtn.MouseButton1Click:Connect(function()
     for _, c in ipairs(diagBox:GetChildren()) do
         if c:IsA("TextLabel") then c:Destroy() end
     end
     diagFrame.Visible = true
-
-    -- Speed
     diagAdd("=== SPEED ===", T.Accent)
-    diagAdd(("current: %s"):format(tostring(readSpeed() or "nil")), T.Accent2)
+    diagAdd(("current: %s"):format(tostring(readGameSpeed() or "nil")), T.Accent2)
     local pg = LP:FindFirstChild("PlayerGui")
     if pg then
         local n = 0
@@ -381,60 +662,29 @@ local function runDiagnostics()
             end
         end
     end
-
-    -- Prompts/Clicks (free zone)
-    diagAdd("=== PROMPTS/CLICKS вне базы ===", T.Accent)
+    diagAdd("=== PROMPTS вне базы ===", T.Accent)
     local cnt = 0
     for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("ProximityPrompt") or v:IsA("ClickDetector") then
-            local owner = v.Parent
-            local depth = 0
-            while owner and owner ~= workspace
-              and not (owner:IsA("BasePart") or owner:IsA("Model"))
-              and depth < 8 do
-                owner = owner.Parent; depth = depth + 1
+        if v:IsA("ProximityPrompt") then
+            local owner = v.Parent; local depth=0
+            while owner and owner ~= workspace and not (owner:IsA("BasePart") or owner:IsA("Model")) and depth<8 do
+                owner=owner.Parent; depth=depth+1
             end
             local pos = posOf(owner)
             if pos and not isNearBase(pos) then
-                diagAdd(("[%s] %q pos=(%.0f,%.0f,%.0f) kind=%s")
-                    :format(owner and owner.ClassName or "?",
-                            owner and owner.Name or "?",
-                            pos.X, pos.Y, pos.Z, v.ClassName))
+                diagAdd(("[%s] %q pos=(%.0f,%.0f,%.0f) MaxAct=%.0f")
+                    :format(owner and owner.ClassName or "?", owner and owner.Name or "?",
+                            pos.X,pos.Y,pos.Z, v.MaxActivationDistance))
                 cnt = cnt + 1; if cnt >= 60 then break end
             end
         end
     end
-    if cnt == 0 then
-        diagAdd("(пусто — вероятно StreamingEnabled, сначала ТП в зону)", T.Bad)
-    end
-
-    -- Ключевые объекты вне базы
-    diagAdd("=== КЛЮЧИ ВНЕ БАЗЫ ===", T.Accent)
-    local cnt2 = 0
-    for _, z in ipairs(ZONES) do
-        local kw = z.key:lower()
-        for _, v in ipairs(workspace:GetDescendants()) do
-            if v:IsA("BasePart") or v:IsA("Model") then
-                local nm = (v.Name or ""):lower()
-                if nm:find(kw, 1, true) then
-                    local p = posOf(v)
-                    if p and not isNearBase(p) then
-                        diagAdd(("[%s] %q pos=(%.0f,%.0f,%.0f)")
-                            :format(v.ClassName, v.Name, p.X, p.Y, p.Z))
-                        cnt2 = cnt2 + 1; if cnt2 >= 40 then break end
-                    end
-                end
-            end
-        end
-        if cnt2 >= 40 then break end
-    end
-    if cnt2 == 0 then diagAdd("(ключи не найдены вне базы)", T.Bad) end
-end
-bind(diagBtn.MouseButton1Click:Connect(runDiagnostics))
+    if cnt == 0 then diagAdd("(нет промптов вне базы — StreamingEnabled?)", T.Bad) end
+end))
 
 -- list
-local Content = Create("ScrollingFrame", {Size=UDim2.new(1,-10,1,-140),
-    Position=UDim2.fromOffset(5,120), BackgroundTransparency=1,
+local Content = Create("ScrollingFrame", {Size=UDim2.new(1,-10,0,200),
+    Position=UDim2.fromOffset(5,246), BackgroundTransparency=1,
     BorderSizePixel=0, ScrollBarThickness=2, ScrollBarImageColor3=T.Accent,
     ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
@@ -482,10 +732,7 @@ local function refreshList()
                 Active=avail, Parent=row})
             Corner(act, UDim.new(0,6))
             if avail then
-                local function go()
-                    setStatus(("Локация %d → старт"):format(zone.id))
-                    deliverPet(zone)
-                end
+                local function go() setStatus(("Локация %d → старт"):format(zone.id)); deliverPet(zone) end
                 bind(act.MouseButton1Click:Connect(go))
                 bind(row.MouseButton1Click:Connect(go))
             end
@@ -495,17 +742,17 @@ local function refreshList()
 end
 _G.SNFT_REFRESH_LIST = refreshList
 
-local resetBtn = Create("TextButton", {Size=UDim2.new(1,-20,0,28),
-    Position=UDim2.new(0,10,1,-38), BackgroundColor3=Color3.fromRGB(80,40,40),
+local resetBtn = Create("TextButton", {Size=UDim2.new(1,-20,0,26),
+    Position=UDim2.new(0,10,1,-36), BackgroundColor3=Color3.fromRGB(80,40,40),
     Text="Сбросить галочки", TextColor3=Color3.new(1,1,1), TextSize=12,
     Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=Main})
-Corner(resetBtn, UDim.new(0,8))
+Corner(resetBtn, UDim.new(0,6))
 bind(resetBtn.MouseButton1Click:Connect(function()
     for _, z in ipairs(ZONES) do z.used = false end
     refreshList(); notify("Галочки сброшены")
 end))
 
--- heartbeat: позиция + speed
+-- heartbeat
 local lastUpd = 0
 bind(RunService.Heartbeat:Connect(function()
     local hrp = getHRP()
@@ -516,14 +763,14 @@ bind(RunService.Heartbeat:Connect(function()
     local now = os.clock()
     if now - lastUpd > CFG.speedRefresh then
         lastUpd = now
-        local spd = readSpeed()
+        local spd = readGameSpeed()
         if spd then
             if currentSpeed ~= spd then currentSpeed = spd; refreshList() end
         else
             currentSpeed = 0
-            speedLbl.Text = "Speed (?) :"
         end
     end
+    if CFG.speedHackEnabled then applySpeedHack() end
 end))
 
 -- drag
@@ -563,12 +810,23 @@ bind(Icon.MouseButton1Click:Connect(function()
 end))
 bind(Close.MouseButton1Click:Connect(closeMenu))
 
+-- F — быстрое включение/выключение флая
+bind(UIS.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.F then
+        if Fly.Enabled then Fly.Stop(); notify("Fly OFF")
+        else Fly.Start(); notify("Fly ON + noclip") end
+    end
+end))
+
 refreshList()
 
-_G.SNFT_PICKER_CLEANUP = function()
+_G.SNFT_CLEANUP = function()
+    pcall(function() Fly.Stop() end)
+    setNoclip(false)
     disconnectAll()
     pcall(function() if GUI then GUI:Destroy() end end)
-    _G.SNFT_PICKER = nil; _G.SNFT_PICKER_CLEANUP = nil; _G.SNFT_REFRESH_LIST = nil
+    _G.SNFT_FINAL = nil; _G.SNFT_CLEANUP = nil; _G.SNFT_REFRESH_LIST = nil
 end
 
-notify("NFT Picker v3. Открой меню → Диагностика если пит не найден.")
+notify("NFT Farm v4. F — Fly+noclip. Speed 10..1000.")
