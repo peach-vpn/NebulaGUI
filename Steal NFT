@@ -4,16 +4,24 @@ if _G.SNFT_PICKER_CLEANUP then pcall(_G.SNFT_PICKER_CLEANUP) end
 local Players      = game:GetService("Players")
 local UIS          = game:GetService("UserInputService")
 local RunService   = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local StarterGui   = game:GetService("StarterGui")
 local CoreGui      = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 if not LP then return end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-local BASE_POS = Vector3.new(345.7, 3.0, -0.2)
+-- ================= БАЗА =================
+local BASE_POS    = Vector3.new(345.7, 3.0, -0.2)
+local BASE_RADIUS = 60
 
--- локации: имя для отображения + КЛЮЧЕВОЕ СЛОВО для поиска в Workspace
+-- ================= ЗОНЫ =================
+-- точка спавна зоны (для StreamingEnabled): если пусто — ТП сразу к пету
+local ZONE_COORDS = {
+    -- [1] = Vector3.new(x,y,z),
+    -- [2] = Vector3.new(x,y,z),
+    -- ...
+}
+
 local ZONES = {
     { id=1, pet="Candy Stocking",   key="stocking",  speedReq=0,       used=false },
     { id=2, pet="Lava Trophy",      key="lava",      speedReq=1500,    used=false },
@@ -26,8 +34,8 @@ local ZONES = {
 local CFG = {
     notify=true, tpHeight=3, eKey=Enum.KeyCode.E,
     collectWait=1.2, speedRefresh=2.0,
-    manualSpeed=nil,   -- если задан — используется вместо авто-чтения
-    useManual=false,
+    manualSpeed=nil, useManual=false,
+    zoneLoadWait=0.8,
 }
 _G.SNFT_PICKER = CFG
 
@@ -37,7 +45,7 @@ local function notify(t)
     end)
 end
 
--- ===== SPEED =====
+-- ================= SPEED =================
 local function parseNumber(s)
     if not s then return nil end
     s = tostring(s):gsub("%s+","")
@@ -73,10 +81,20 @@ local function readSpeed()
     return nil
 end
 
--- ===== ГЕОМЕТРИЯ =====
+-- ================= ГЕОМЕТРИЯ =================
 local function getHRP()
     local c = LP.Character
     return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function posOf(inst)
+    if not inst then return nil end
+    local ok, p = pcall(function()
+        if inst:IsA("BasePart") then return inst.Position end
+        if inst:IsA("Model") then return inst:GetPivot().Position end
+        if inst:IsA("Attachment") then return inst.WorldPosition end
+    end)
+    return ok and p or nil
 end
 
 local function tpToVector(v)
@@ -98,49 +116,67 @@ local function pressE()
     end)
 end
 
--- ===== ПОИСК ПИТА ПО КЛЮЧУ =====
-local function posOf(inst)
-    if not inst then return nil end
-    local ok, p = pcall(function()
-        if inst:IsA("BasePart") then return inst.Position end
-        if inst:IsA("Model") then return inst:GetPivot().Position end
-        if inst:IsA("Attachment") then return inst.WorldPosition end
-    end)
-    return ok and p or nil
+local function isNearBase(pos)
+    if not pos then return false end
+    return (pos - BASE_POS).Magnitude < BASE_RADIUS
+end
+
+-- ================= ПОИСК ПИТА =================
+local function hasInteraction(v)
+    if v:IsA("BasePart") then
+        return (v:FindFirstChildOfClass("ProximityPrompt") ~= nil)
+            or (v:FindFirstChildOfClass("ClickDetector") ~= nil)
+    elseif v:IsA("Model") then
+        return (v:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil)
+            or (v:FindFirstChildWhichIsA("ClickDetector", true) ~= nil)
+    end
+    return false
 end
 
 local function findPet(keyword)
-    local kw = keyword:lower()
+    local kw = (keyword or ""):lower()
     local hrp = getHRP()
     local hpos = hrp and hrp.Position or Vector3.zero
     local best, bestScore = nil, -math.huge
+
+    local function scoreOf(v)
+        local p = posOf(v)
+        if not p then return nil end
+        if isNearBase(p) then return nil end
+        local sc = 0
+        if v:IsA("BasePart") then
+            if v:FindFirstChildOfClass("ProximityPrompt") then sc = sc + 100 end
+            if v:FindFirstChildOfClass("ClickDetector")   then sc = sc + 50  end
+        elseif v:IsA("Model") then
+            if v:FindFirstChildWhichIsA("ProximityPrompt", true) then sc = sc + 80 end
+        end
+        sc = sc - (p - hpos).Magnitude / 500
+        return sc
+    end
+
+    -- 1) по имени
     for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("BasePart") or v:IsA("Model") then
-            local nm = (v.Name or ""):lower()
-            if nm:find(kw, 1, true) then
-                local sc = 0
-                if v:IsA("BasePart") then
-                    if v:FindFirstChildOfClass("ProximityPrompt") then sc = sc + 100 end
-                    if v:FindFirstChildOfClass("ClickDetector")   then sc = sc + 50  end
-                elseif v:IsA("Model") then
-                    if v:FindFirstChildWhichIsA("ProximityPrompt", true) then sc = sc + 80 end
-                end
-                -- предпочитаем ближнего, если одинаково «хорошие»
-                local p = posOf(v)
-                if p then
-                    local d = (p - hpos).Magnitude
-                    sc = sc - d/1000
-                end
-                if sc > bestScore then best, bestScore = v, sc end
-            end
+        if (v:IsA("BasePart") or v:IsA("Model")) and kw ~= ""
+        and (v.Name or ""):lower():find(kw, 1, true) then
+            local s = scoreOf(v)
+            if s and s > bestScore then best, bestScore = v, s end
+        end
+    end
+    if best then return best end
+
+    -- 2) любой интерактивный объект вне базы
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if (v:IsA("BasePart") or v:IsA("Model")) and hasInteraction(v) then
+            local s = scoreOf(v)
+            if s and s > bestScore then best, bestScore = v, s end
         end
     end
     return best
 end
 
--- ===== ДОСТАВКА =====
+-- ================= ДОСТАВКА =================
 local busy = false
-local setStatus = function(_) end  -- перезапишется ниже
+local setStatus = function(_) end
 
 local function deliverPet(zone)
     if busy then return end
@@ -151,13 +187,20 @@ local function deliverPet(zone)
     if not spd then return fail("Speed не задан — введи вручную") end
     if spd < zone.speedReq then return fail(("Speed %d < %d"):format(spd, zone.speedReq)) end
 
+    -- если известна точка зоны — сначала ТП туда (лечит StreamingEnabled)
+    local zc = ZONE_COORDS[zone.id]
+    if zc then
+        tpToVector(zc); task.wait(CFG.zoneLoadWait)
+    end
+
     local pet = findPet(zone.key)
     if not pet then return fail(("Пит '%s' не найден"):format(zone.pet)) end
     local pp = posOf(pet)
     if not pp then return fail("Нет позиции пита") end
-    tpToVector(pp); task.wait(0.3)
 
+    tpToVector(pp); task.wait(0.3)
     pressE(); task.wait(CFG.collectWait)
+
     tpToVector(BASE_POS); task.wait(0.3)
     pressE(); task.wait(0.3)
 
@@ -168,7 +211,7 @@ local function deliverPet(zone)
     if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
 end
 
--- ===== UI =====
+-- ================= UI =================
 local T = {
     Accent=Color3.fromRGB(0,170,255), Accent2=Color3.fromRGB(90,200,255),
     Bg=Color3.fromRGB(12,14,20), Sec=Color3.fromRGB(22,26,36),
@@ -228,17 +271,23 @@ local function layout()
     end
 end
 layout()
-bind((function()
+do
     local cam = workspace.CurrentCamera
-    if cam then return cam:GetPropertyChangedSignal("ViewportSize"):Connect(layout) end
-    return {Disconnect=function() end}
-end)())
+    if cam then bind(cam:GetPropertyChangedSignal("ViewportSize"):Connect(layout)) end
+end
+bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    task.defer(function()
+        local cam = workspace.CurrentCamera
+        if cam then bind(cam:GetPropertyChangedSignal("ViewportSize"):Connect(layout)) end
+        layout()
+    end)
+end))
 
 -- header
 local Header = Create("Frame", {Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main})
 Corner(Header, UDim.new(0,12))
 Create("TextLabel", {Size=UDim2.new(1,-60,1,0), Position=UDim2.fromOffset(12,0),
-    BackgroundTransparency=1, Text="NFT PICKER", TextColor3=T.Accent, TextSize=15,
+    BackgroundTransparency=1, Text="NFT PICKER v3", TextColor3=T.Accent, TextSize=15,
     Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header})
 local Close = Create("TextButton", {Size=UDim2.fromOffset(30,26),
     Position=UDim2.new(1,-40,0,7), BackgroundColor3=T.Bg, Text="×",
@@ -256,8 +305,8 @@ local statusLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,20),
     Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
 setStatus = function(t) statusLabel.Text = "Статус: "..t end
 
--- Speed: ручной ввод + кнопка OK
-local speedLbl = Create("TextLabel", {Size=UDim2.new(0,90,0,18),
+-- Speed manual
+local speedLbl = Create("TextLabel", {Size=UDim2.new(0,50,0,18),
     Position=UDim2.fromOffset(10,92), BackgroundTransparency=1,
     Text="Speed:", TextColor3=T.Accent2, TextSize=11, Font=Enum.Font.Gotham,
     TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
@@ -273,7 +322,8 @@ local speedOK = Create("TextButton", {Size=UDim2.new(0,44,0,20),
 Corner(speedOK, UDim.new(0,4))
 bind(speedOK.MouseButton1Click:Connect(function()
     local n = parseNumber(speedBox.Text)
-    if n then CFG.manualSpeed = n; CFG.useManual = true
+    if n then
+        CFG.manualSpeed = n; CFG.useManual = true
         notify("Speed вручную: "..n)
         if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
     else
@@ -281,14 +331,13 @@ bind(speedOK.MouseButton1Click:Connect(function()
     end
 end))
 
--- диагностика
+-- diagnostics
 local diagBtn = Create("TextButton", {Size=UDim2.new(0,120,0,20),
     Position=UDim2.fromOffset(200,90), BackgroundColor3=Color3.fromRGB(60,30,60),
     Text="Диагностика", TextColor3=Color3.new(1,1,1), TextSize=11,
     Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=Main})
 Corner(diagBtn, UDim.new(0,4))
 
--- диагностический вывод (большой бокс)
 local diagFrame = Create("Frame", {Size=UDim2.new(1,-20,0,260),
     Position=UDim2.fromOffset(10,120), BackgroundColor3=T.Sec,
     Visible=false, Parent=Main})
@@ -306,7 +355,7 @@ Corner(diagClose, UDim.new(0,4))
 bind(diagClose.MouseButton1Click:Connect(function() diagFrame.Visible = false end))
 
 local function diagAdd(txt, color)
-    local l = Create("TextLabel", {Size=UDim2.new(1,-4,0,0), BackgroundTransparency=1,
+    Create("TextLabel", {Size=UDim2.new(1,-4,0,0), BackgroundTransparency=1,
         Text=txt, TextColor3=color or T.Text, TextSize=10, Font=Enum.Font.Code,
         TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true,
         AutomaticSize=Enum.AutomaticSize.Y, Parent=diagBox})
@@ -318,61 +367,72 @@ local function runDiagnostics()
     end
     diagFrame.Visible = true
 
-    -- Speed candidates
-    diagAdd("=== SPEED CANDIDATES ===", T.Accent)
-    local hrp = getHRP()
-    local spd = readSpeed()
-    diagAdd(("Current: %s"):format(spd and tostring(spd) or "nil"), T.Accent2)
-    local found = 0
+    -- Speed
+    diagAdd("=== SPEED ===", T.Accent)
+    diagAdd(("current: %s"):format(tostring(readSpeed() or "nil")), T.Accent2)
     local pg = LP:FindFirstChild("PlayerGui")
     if pg then
+        local n = 0
         for _, d in ipairs(pg:GetDescendants()) do
             if d:IsA("TextLabel") and d.Text and d.Text:match("%d") then
-                local low = d.Text:lower()
-                local mark = (low:find("speed") or low:find("скор")) and " ★" or ""
+                local mark = (d.Text:lower():find("speed") or d.Text:lower():find("скор")) and " ★" or ""
                 diagAdd(("[%s] %q%s"):format(d.ClassName, d.Text:sub(1,40), mark))
-                found = found + 1
-                if found > 30 then break end
+                n = n + 1; if n > 25 then break end
             end
         end
     end
-    if found == 0 then diagAdd("(нет TextLabel с цифрами в PlayerGui)", T.Bad) end
 
-    -- Pet candidates
-    diagAdd("=== PET CANDIDATES ===", T.Accent)
-    local keys = {}
-    for _, z in ipairs(ZONES) do keys[z.key] = true end
+    -- Prompts/Clicks (free zone)
+    diagAdd("=== PROMPTS/CLICKS вне базы ===", T.Accent)
     local cnt = 0
     for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("BasePart") or v:IsA("Model") then
-            local nm = (v.Name or ""):lower()
-            for k in pairs(keys) do
-                if nm:find(k, 1, true) then
-                    local prompt = ""
-                    if v:IsA("BasePart") then
-                        if v:FindFirstChildOfClass("ProximityPrompt") then prompt = " [Prompt]" end
-                        if v:FindFirstChildOfClass("ClickDetector") then prompt = prompt .. " [Click]" end
-                    elseif v:IsA("Model") then
-                        if v:FindFirstChildWhichIsA("ProximityPrompt", true) then prompt = " [Prompt]" end
-                    end
-                    local p = posOf(v)
-                    local pstr = p and ("(%.0f,%.0f,%.0f)"):format(p.X,p.Y,p.Z) or ""
-                    diagAdd(("[%s] %q %s%s"):format(v.ClassName, v.Name, pstr, prompt))
-                    cnt = cnt + 1
-                    if cnt > 40 then break end
-                end
+        if v:IsA("ProximityPrompt") or v:IsA("ClickDetector") then
+            local owner = v.Parent
+            local depth = 0
+            while owner and owner ~= workspace
+              and not (owner:IsA("BasePart") or owner:IsA("Model"))
+              and depth < 8 do
+                owner = owner.Parent; depth = depth + 1
             end
-            if cnt > 40 then break end
+            local pos = posOf(owner)
+            if pos and not isNearBase(pos) then
+                diagAdd(("[%s] %q pos=(%.0f,%.0f,%.0f) kind=%s")
+                    :format(owner and owner.ClassName or "?",
+                            owner and owner.Name or "?",
+                            pos.X, pos.Y, pos.Z, v.ClassName))
+                cnt = cnt + 1; if cnt >= 60 then break end
+            end
         end
     end
     if cnt == 0 then
-        diagAdd("(ничего не найдено по ключам: stocking,lava,accordion,rose,liberty,coffin)", T.Bad)
-        diagAdd("Проверь, как реально называются объекты, или скинь скрин дерева Workspace.", T.Bad)
+        diagAdd("(пусто — вероятно StreamingEnabled, сначала ТП в зону)", T.Bad)
     end
+
+    -- Ключевые объекты вне базы
+    diagAdd("=== КЛЮЧИ ВНЕ БАЗЫ ===", T.Accent)
+    local cnt2 = 0
+    for _, z in ipairs(ZONES) do
+        local kw = z.key:lower()
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v:IsA("BasePart") or v:IsA("Model") then
+                local nm = (v.Name or ""):lower()
+                if nm:find(kw, 1, true) then
+                    local p = posOf(v)
+                    if p and not isNearBase(p) then
+                        diagAdd(("[%s] %q pos=(%.0f,%.0f,%.0f)")
+                            :format(v.ClassName, v.Name, p.X, p.Y, p.Z))
+                        cnt2 = cnt2 + 1; if cnt2 >= 40 then break end
+                    end
+                end
+            end
+        end
+        if cnt2 >= 40 then break end
+    end
+    if cnt2 == 0 then diagAdd("(ключи не найдены вне базы)", T.Bad) end
 end
 bind(diagBtn.MouseButton1Click:Connect(runDiagnostics))
 
--- список локаций
+-- list
 local Content = Create("ScrollingFrame", {Size=UDim2.new(1,-10,1,-140),
     Position=UDim2.fromOffset(5,120), BackgroundTransparency=1,
     BorderSizePixel=0, ScrollBarThickness=2, ScrollBarImageColor3=T.Accent,
@@ -422,7 +482,10 @@ local function refreshList()
                 Active=avail, Parent=row})
             Corner(act, UDim.new(0,6))
             if avail then
-                local function go() setStatus(("Локация %d → старт"):format(zone.id)); deliverPet(zone) end
+                local function go()
+                    setStatus(("Локация %d → старт"):format(zone.id))
+                    deliverPet(zone)
+                end
                 bind(act.MouseButton1Click:Connect(go))
                 bind(row.MouseButton1Click:Connect(go))
             end
@@ -442,7 +505,7 @@ bind(resetBtn.MouseButton1Click:Connect(function()
     refreshList(); notify("Галочки сброшены")
 end))
 
--- обновление Speed / позиции
+-- heartbeat: позиция + speed
 local lastUpd = 0
 bind(RunService.Heartbeat:Connect(function()
     local hrp = getHRP()
@@ -458,12 +521,12 @@ bind(RunService.Heartbeat:Connect(function()
             if currentSpeed ~= spd then currentSpeed = spd; refreshList() end
         else
             currentSpeed = 0
-            if speedLbl.Text ~= "Speed (?) :" then speedLbl.Text = "Speed (?) :" end
+            speedLbl.Text = "Speed (?) :"
         end
     end
 end))
 
--- drag + open/close
+-- drag
 local function MakeDraggable(handle, target, markDragged)
     local dragging, ds, sp, moved = false, nil, nil, false
     bind(handle.InputBegan:Connect(function(i)
@@ -508,4 +571,4 @@ _G.SNFT_PICKER_CLEANUP = function()
     _G.SNFT_PICKER = nil; _G.SNFT_PICKER_CLEANUP = nil; _G.SNFT_REFRESH_LIST = nil
 end
 
-notify("NFT Picker v2. Открой меню → Диагностика")
+notify("NFT Picker v3. Открой меню → Диагностика если пит не найден.")
