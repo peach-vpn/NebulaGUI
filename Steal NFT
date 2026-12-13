@@ -1,9 +1,4 @@
--- file: steal_nft_picker.lua
--- executors: Delta, Xeno -- ПК/мобила
--- логика: имя пита в Workspace -> ТП к нему -> E -> ТП на базу -> E
--- база: 345.7, 3.0, -0.2 (жёстко)
--- галочка снимается после доставки; список фильтруется по Speed
-
+-- file: steal_nft_picker.lua -- executors: Delta, Xeno
 if _G.SNFT_PICKER_CLEANUP then pcall(_G.SNFT_PICKER_CLEANUP) end
 
 local Players      = game:GetService("Players")
@@ -12,56 +7,58 @@ local RunService   = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local StarterGui   = game:GetService("StarterGui")
 local CoreGui      = game:GetService("CoreGui")
-
 local LP = Players.LocalPlayer
 if not LP then return end
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
--- ================= БАЗА (твои координаты) =================
 local BASE_POS = Vector3.new(345.7, 3.0, -0.2)
 
--- ================= ЛОКАЦИИ =================
+-- локации: имя для отображения + КЛЮЧЕВОЕ СЛОВО для поиска в Workspace
 local ZONES = {
-    { id=1, pet="Candy Stocking",   speedReq=0,       used=false },
-    { id=2, pet="Lava Trophy",      speedReq=1500,    used=false },
-    { id=3, pet="Accordion Monkey", speedReq=8000,    used=false },
-    { id=4, pet="Red Rose",         speedReq=40000,   used=false },
-    { id=5, pet="Space Liberty",    speedReq=200000,  used=false },
-    { id=6, pet="Vampire Coffin",   speedReq=1000000, used=false },
+    { id=1, pet="Candy Stocking",   key="stocking",  speedReq=0,       used=false },
+    { id=2, pet="Lava Trophy",      key="lava",      speedReq=1500,    used=false },
+    { id=3, pet="Accordion Monkey", key="accordion", speedReq=8000,    used=false },
+    { id=4, pet="Red Rose",         key="rose",      speedReq=40000,   used=false },
+    { id=5, pet="Space Liberty",    key="liberty",   speedReq=200000,  used=false },
+    { id=6, pet="Vampire Coffin",   key="coffin",    speedReq=1000000, used=false },
 }
 
 local CFG = {
-    notify       = true,
-    tpHeight     = 3,
-    eKey         = Enum.KeyCode.E,
-    collectWait  = 1.2,
-    speedRefresh = 2.0,
+    notify=true, tpHeight=3, eKey=Enum.KeyCode.E,
+    collectWait=1.2, speedRefresh=2.0,
+    manualSpeed=nil,   -- если задан — используется вместо авто-чтения
+    useManual=false,
 }
 _G.SNFT_PICKER = CFG
 
 local function notify(t)
-    if not CFG.notify then return end
     pcall(function()
         StarterGui:SetCore("SendNotification", {Title="Steal NFT", Text=t, Duration=2})
     end)
 end
 
--- ================= SPEED =================
+-- ===== SPEED =====
 local function parseNumber(s)
     if not s then return nil end
-    s = tostring(s):gsub("%s+", "")
+    s = tostring(s):gsub("%s+","")
     local num, suffix = s:match("([%d%.%,]+)%s*([KkMm]?)")
     if not num then return nil end
-    num = num:gsub(",", "")
-    local v = tonumber(num)
+    local v = tonumber((num:gsub(",","")))
     if not v then return nil end
     suffix = (suffix or ""):lower()
-    if suffix == "k" then v = v * 1000
-    elseif suffix == "m" then v = v * 1000000 end
+    if suffix=="k" then v=v*1000 elseif suffix=="m" then v=v*1000000 end
     return math.floor(v)
 end
 
-local function findSpeedLabel()
+local function readSpeed()
+    if CFG.useManual and CFG.manualSpeed then return CFG.manualSpeed end
+    local v = LP:GetAttribute("Speed") or LP:GetAttribute("speed")
+    if type(v)=="number" then return math.floor(v) end
+    local char = LP.Character
+    if char then
+        local c = char:GetAttribute("Speed") or char:GetAttribute("speed")
+        if type(c)=="number" then return math.floor(c) end
+    end
     local pg = LP:FindFirstChild("PlayerGui")
     if not pg then return nil end
     for _, d in ipairs(pg:GetDescendants()) do
@@ -69,26 +66,14 @@ local function findSpeedLabel()
             local low = d.Text:lower()
             if low:find("speed") or low:find("скор") then
                 local n = parseNumber(d.Text)
-                if n then return d, n end
+                if n then return n end
             end
         end
     end
     return nil
 end
 
-local function readSpeed()
-    local v = LP:GetAttribute("Speed") or LP:GetAttribute("speed")
-    if type(v) == "number" then return math.floor(v) end
-    local char = LP.Character
-    if char then
-        local c = char:GetAttribute("Speed") or char:GetAttribute("speed")
-        if type(c) == "number" then return math.floor(c) end
-    end
-    local _, n = findSpeedLabel()
-    return n
-end
-
--- ================= ГЕОМЕТРИЯ =================
+-- ===== ГЕОМЕТРИЯ =====
 local function getHRP()
     local c = LP.Character
     return c and c:FindFirstChild("HumanoidRootPart")
@@ -98,7 +83,9 @@ local function tpToVector(v)
     if not v then return false end
     local hrp = getHRP()
     if not hrp then return false end
-    hrp.CFrame = CFrame.new(v + Vector3.new(0, CFG.tpHeight, 0))
+    pcall(function()
+        hrp.CFrame = CFrame.new(v + Vector3.new(0, CFG.tpHeight, 0))
+    end)
     return true
 end
 
@@ -111,29 +98,38 @@ local function pressE()
     end)
 end
 
--- ================= ПОИСК ПИТА ПО ИМЕНИ =================
-local function norm(s)
-    if not s then return "" end
-    return (s:lower():gsub("%s+",""))
+-- ===== ПОИСК ПИТА ПО КЛЮЧУ =====
+local function posOf(inst)
+    if not inst then return nil end
+    local ok, p = pcall(function()
+        if inst:IsA("BasePart") then return inst.Position end
+        if inst:IsA("Model") then return inst:GetPivot().Position end
+        if inst:IsA("Attachment") then return inst.WorldPosition end
+    end)
+    return ok and p or nil
 end
 
--- ищем объект, чьё имя содержит имя пита (BasePart или Model)
--- приоритет: точное совпадение > наличие ProximityPrompt > остальное
-local function findPet(petName)
-    local want = norm(petName)
-    if want == "" then return nil end
-    local best, bestScore = nil, -1
+local function findPet(keyword)
+    local kw = keyword:lower()
+    local hrp = getHRP()
+    local hpos = hrp and hrp.Position or Vector3.zero
+    local best, bestScore = nil, -math.huge
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("BasePart") or v:IsA("Model") then
-            local n = norm(v.Name)
-            if n ~= "" and n:find(want, 1, true) then
+            local nm = (v.Name or ""):lower()
+            if nm:find(kw, 1, true) then
                 local sc = 0
-                if n == want then sc = sc + 100 end
                 if v:IsA("BasePart") then
-                    if v:FindFirstChildOfClass("ProximityPrompt") then sc = sc + 30 end
-                    if v:FindFirstChildOfClass("ClickDetector") then sc = sc + 20 end
+                    if v:FindFirstChildOfClass("ProximityPrompt") then sc = sc + 100 end
+                    if v:FindFirstChildOfClass("ClickDetector")   then sc = sc + 50  end
                 elseif v:IsA("Model") then
-                    if v:FindFirstChildWhichIsA("ProximityPrompt", true) then sc = sc + 25 end
+                    if v:FindFirstChildWhichIsA("ProximityPrompt", true) then sc = sc + 80 end
+                end
+                -- предпочитаем ближнего, если одинаково «хорошие»
+                local p = posOf(v)
+                if p then
+                    local d = (p - hpos).Magnitude
+                    sc = sc - d/1000
                 end
                 if sc > bestScore then best, bestScore = v, sc end
             end
@@ -142,83 +138,48 @@ local function findPet(petName)
     return best
 end
 
-local function posOf(inst)
-    if not inst then return nil end
-    local ok, p = pcall(function()
-        if inst:IsA("BasePart") then return inst.Position end
-        if inst:IsA("Model") then return inst:GetPivot().Position end
-    end)
-    return ok and p or nil
-end
-
--- ================= ДОСТАВКА =================
+-- ===== ДОСТАВКА =====
 local busy = false
+local setStatus = function(_) end  -- перезапишется ниже
 
 local function deliverPet(zone)
     if busy then return end
     busy = true
+    local function fail(m) setStatus(m); notify(m); busy=false end
 
-    local function fail(msg)
-        setStatus(msg); notify(msg); busy = false
-    end
-
-    -- Speed
     local spd = readSpeed()
-    if not spd then return fail("Speed не найден — открой Stats") end
-    if spd < zone.speedReq then
-        return fail(("Speed мал: %d < %d"):format(spd, zone.speedReq))
-    end
+    if not spd then return fail("Speed не задан — введи вручную") end
+    if spd < zone.speedReq then return fail(("Speed %d < %d"):format(spd, zone.speedReq)) end
 
-    -- найти пита по имени
-    local pet = findPet(zone.pet)
-    if not pet then
-        return fail(("Пит не найден: %s"):format(zone.pet))
-    end
+    local pet = findPet(zone.key)
+    if not pet then return fail(("Пит '%s' не найден"):format(zone.pet)) end
+    local pp = posOf(pet)
+    if not pp then return fail("Нет позиции пита") end
+    tpToVector(pp); task.wait(0.3)
 
-    -- ТП к пету
-    local petPos = posOf(pet)
-    if not petPos then return fail("Нет позиции пита") end
-    tpToVector(petPos)
-    task.wait(0.3)
+    pressE(); task.wait(CFG.collectWait)
+    tpToVector(BASE_POS); task.wait(0.3)
+    pressE(); task.wait(0.3)
 
-    -- E
-    pressE()
-    task.wait(CFG.collectWait)
-
-    -- ТП на базу
-    tpToVector(BASE_POS)
-    task.wait(0.3)
-
-    -- E (сдача)
-    pressE()
-    task.wait(0.3)
-
-    -- галочка снимается
     zone.used = true
-    notify(("Локация %d: %s доставлен, галочка снята"):format(zone.id, zone.pet))
-    setStatus(("Локация %d: доставлено"):format(zone.id))
+    notify(("Локация %d OK: %s"):format(zone.id, zone.pet))
+    setStatus(("Локация %d доставлено"):format(zone.id))
     busy = false
     if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
 end
 
--- ================= UI =================
-local Themes = {
-    Purple  = { Accent=Color3.fromRGB(135,80,255),  Accent2=Color3.fromRGB(180,130,255), Bg=Color3.fromRGB(14,14,20),  Sec=Color3.fromRGB(23,23,31), Text=Color3.fromRGB(230,230,235), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90) },
-    Ocean   = { Accent=Color3.fromRGB(0,170,255),   Accent2=Color3.fromRGB(90,200,255),  Bg=Color3.fromRGB(10,16,24),  Sec=Color3.fromRGB(18,26,36), Text=Color3.fromRGB(225,240,250), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90) },
-    Crimson = { Accent=Color3.fromRGB(255,60,90),   Accent2=Color3.fromRGB(255,120,140), Bg=Color3.fromRGB(22,12,16),  Sec=Color3.fromRGB(32,18,22), Text=Color3.fromRGB(250,225,230), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90) },
+-- ===== UI =====
+local T = {
+    Accent=Color3.fromRGB(0,170,255), Accent2=Color3.fromRGB(90,200,255),
+    Bg=Color3.fromRGB(12,14,20), Sec=Color3.fromRGB(22,26,36),
+    Text=Color3.fromRGB(230,235,245), Ok=Color3.fromRGB(0,180,100), Bad=Color3.fromRGB(80,80,90),
 }
-local ThemeOrder = {"Purple","Ocean","Crimson"}
-local CurrentTheme = "Purple"
-local T = Themes[CurrentTheme]
-
-local conns, tasks, tweens = {}, {}, {}
+local conns, tasks = {}, {}
 local function bind(c) conns[#conns+1]=c; return c end
-local function bindTween(tw) tweens[#tweens+1]=tw; return tw end
 local function bindTask(th) tasks[#tasks+1]=th; return th end
 local function disconnectAll()
-    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end; conns={}
-    for _, tw in ipairs(tweens) do pcall(function() tw:Cancel() end) end; tweens={}
-    for _, t in ipairs(tasks) do pcall(function() task.cancel(t) end) end; tasks={}
+    for _,c in ipairs(conns) do pcall(function() c:Disconnect() end) end; conns={}
+    for _,t in ipairs(tasks) do pcall(function() task.cancel(t) end) end; tasks={}
 end
 
 local function guiParent()
@@ -227,120 +188,206 @@ local function guiParent()
     return PlayerGui
 end
 local PARENT = guiParent()
-local old = PARENT:FindFirstChild("SNFT_PICKER"); if old then old:Destroy() end
-local old2 = PlayerGui:FindFirstChild("SNFT_PICKER"); if old2 then old2:Destroy() end
+for _, p in ipairs({PARENT, PlayerGui}) do
+    local o = p:FindFirstChild("SNFT_PICKER"); if o then o:Destroy() end
+end
 
 local function Create(class, props)
     local o = Instance.new(class); local p = props.Parent
-    for k, v in pairs(props) do if k ~= "Parent" then o[k]=v end end
+    for k,v in pairs(props) do if k ~= "Parent" then o[k]=v end end
     o.Parent = p; return o
 end
 local function Corner(p, r) return Create("UICorner", {CornerRadius=r or UDim.new(0,8), Parent=p}) end
-local function Stroke(p,c,th,tr) return Create("UIStroke", {Color=c or T.Accent, Thickness=th or 1, Transparency=tr or 0, Parent=p}) end
-local function Play(o,i,pr) local tw=TweenService:Create(o,i,pr); bindTween(tw); tw:Play(); return tw end
 
-local GUI = Create("ScreenGui", {
-    Name="SNFT_PICKER", ResetOnSpawn=false, IgnoreGuiInset=true,
-    ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=999999, Parent=PARENT
-})
+local GUI = Create("ScreenGui", {Name="SNFT_PICKER", ResetOnSpawn=false,
+    IgnoreGuiInset=true, ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
+    DisplayOrder=999999, Parent=PARENT})
 bind(GUI.Destroying:Connect(disconnectAll))
 
-local AD = Create("TextButton", {
-    Size=UDim2.fromOffset(56,56), Position=UDim2.new(0,15,0.5,-28),
-    BackgroundColor3=T.Bg, Text="NFT", TextColor3=T.Accent, TextSize=15,
-    Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=GUI
-})
-Corner(AD, UDim.new(1,0)); local ADStroke = Stroke(AD, T.Accent, 2)
+local Icon = Create("TextButton", {Size=UDim2.fromOffset(56,56),
+    Position=UDim2.new(0,15,0.5,-28), BackgroundColor3=T.Bg, Text="NFT",
+    TextColor3=T.Accent, TextSize=15, Font=Enum.Font.GothamBold,
+    AutoButtonColor=false, Parent=GUI})
+Corner(Icon, UDim.new(1,0))
+Create("UIStroke", {Color=T.Accent, Thickness=2, Parent=Icon})
 
-local Main = Create("Frame", {
-    Size=UDim2.fromOffset(340,500), Position=UDim2.new(0.5,-170,0.5,-250),
-    BackgroundColor3=T.Bg, Visible=false, ClipsDescendants=true, Parent=GUI
-})
-Corner(Main, UDim.new(0,12)); local MainStroke = Stroke(Main, T.Accent, 1.5, 0.3)
+local Main = Create("Frame", {Size=UDim2.fromOffset(340,540),
+    Position=UDim2.new(0.5,-170,0.5,-270), BackgroundColor3=T.Bg,
+    Visible=false, ClipsDescendants=true, Parent=GUI})
+Corner(Main, UDim.new(0,12))
+Create("UIStroke", {Color=T.Accent, Thickness=1.5, Transparency=0.3, Parent=Main})
 local MainScale = Create("UIScale", {Scale=1, Parent=Main})
 
 local function layout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800,600)
-    local s = math.clamp(math.min((vp.X-40)/340, (vp.Y-40)/500), 0.5, 1)
+    local s = math.clamp(math.min((vp.X-40)/340, (vp.Y-40)/540), 0.5, 1)
     MainScale.Scale = s
     if not Main:GetAttribute("Dragged") then
-        Main.Position = UDim2.new(0, math.max(5,(vp.X-340*s)/2), 0, math.max(5,(vp.Y-500*s)/2))
+        Main.Position = UDim2.new(0, math.max(5,(vp.X-340*s)/2), 0, math.max(5,(vp.Y-540*s)/2))
     end
 end
 layout()
-local function hookVP()
+bind((function()
     local cam = workspace.CurrentCamera
-    if not cam then return end
-    bind(cam:GetPropertyChangedSignal("ViewportSize"):Connect(layout))
-end
-hookVP()
-bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() task.defer(hookVP); layout() end))
+    if cam then return cam:GetPropertyChangedSignal("ViewportSize"):Connect(layout) end
+    return {Disconnect=function() end}
+end)())
 
+-- header
 local Header = Create("Frame", {Size=UDim2.new(1,0,0,40), BackgroundColor3=T.Sec, Parent=Main})
 Corner(Header, UDim.new(0,12))
-local Title = Create("TextLabel", {
-    Size=UDim2.new(1,-130,1,0), Position=UDim2.fromOffset(12,0), BackgroundTransparency=1,
-    Text="NFT PICKER", TextColor3=T.Accent, TextSize=15,
-    Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header
-})
-local ThemeBtn = Create("TextButton", {
-    Size=UDim2.fromOffset(56,26), Position=UDim2.new(1,-100,0,7), BackgroundColor3=T.Bg,
-    Text="Theme", TextColor3=T.Text, TextSize=11, Font=Enum.Font.GothamBold,
-    AutoButtonColor=false, Parent=Header
-})
-Corner(ThemeBtn, UDim.new(0,6))
-local Close = Create("TextButton", {
-    Size=UDim2.fromOffset(30,26), Position=UDim2.new(1,-40,0,7), BackgroundColor3=T.Bg,
-    Text="×", TextColor3=T.Text, TextSize=18, Font=Enum.Font.Gotham,
-    AutoButtonColor=false, Parent=Header
-})
+Create("TextLabel", {Size=UDim2.new(1,-60,1,0), Position=UDim2.fromOffset(12,0),
+    BackgroundTransparency=1, Text="NFT PICKER", TextColor3=T.Accent, TextSize=15,
+    Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Header})
+local Close = Create("TextButton", {Size=UDim2.fromOffset(30,26),
+    Position=UDim2.new(1,-40,0,7), BackgroundColor3=T.Bg, Text="×",
+    TextColor3=T.Text, TextSize=18, Font=Enum.Font.Gotham, AutoButtonColor=false, Parent=Header})
 Corner(Close, UDim.new(0,6))
 
-local posLabel = Create("TextLabel", {
-    Size=UDim2.new(1,-20,0,22), Position=UDim2.fromOffset(10,44),
-    BackgroundTransparency=1, Text="Позиция: —", TextColor3=T.Accent2, TextSize=12,
-    Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
-})
+local posLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,22),
+    Position=UDim2.fromOffset(10,44), BackgroundTransparency=1,
+    Text="Позиция: —", TextColor3=T.Accent2, TextSize=12,
+    Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
 
-local statusLabel = Create("TextLabel", {
-    Size=UDim2.new(1,-20,0,20), Position=UDim2.fromOffset(10,68),
-    BackgroundTransparency=1, Text="Статус: idle", TextColor3=T.Text, TextSize=11,
-    Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
-})
-local function setStatus(t) statusLabel.Text = "Статус: "..t end
+local statusLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,20),
+    Position=UDim2.fromOffset(10,68), BackgroundTransparency=1,
+    Text="Статус: idle", TextColor3=T.Text, TextSize=11,
+    Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
+setStatus = function(t) statusLabel.Text = "Статус: "..t end
 
-local speedLabel = Create("TextLabel", {
-    Size=UDim2.new(1,-20,0,18), Position=UDim2.fromOffset(10,92),
-    BackgroundTransparency=1, Text="Speed: —", TextColor3=T.Accent2, TextSize=11,
-    Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main
-})
+-- Speed: ручной ввод + кнопка OK
+local speedLbl = Create("TextLabel", {Size=UDim2.new(0,90,0,18),
+    Position=UDim2.fromOffset(10,92), BackgroundTransparency=1,
+    Text="Speed:", TextColor3=T.Accent2, TextSize=11, Font=Enum.Font.Gotham,
+    TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
+local speedBox = Create("TextBox", {Size=UDim2.new(0,90,0,20),
+    Position=UDim2.fromOffset(55,90), BackgroundColor3=T.Sec,
+    Text="", PlaceholderText="напр. 1500", PlaceholderColor3=Color3.fromRGB(120,120,130),
+    TextColor3=T.Text, TextSize=11, Font=Enum.Font.Gotham, ClearTextOnFocus=false, Parent=Main})
+Corner(speedBox, UDim.new(0,4))
+local speedOK = Create("TextButton", {Size=UDim2.new(0,44,0,20),
+    Position=UDim2.fromOffset(150,90), BackgroundColor3=T.Accent, Text="OK",
+    TextColor3=Color3.new(1,1,1), TextSize=11, Font=Enum.Font.GothamBold,
+    AutoButtonColor=false, Parent=Main})
+Corner(speedOK, UDim.new(0,4))
+bind(speedOK.MouseButton1Click:Connect(function()
+    local n = parseNumber(speedBox.Text)
+    if n then CFG.manualSpeed = n; CFG.useManual = true
+        notify("Speed вручную: "..n)
+        if _G.SNFT_REFRESH_LIST then _G.SNFT_REFRESH_LIST() end
+    else
+        notify("Не число: "..speedBox.Text)
+    end
+end))
 
-local Content = Create("ScrollingFrame", {
-    Size=UDim2.new(1,-10,1,-150), Position=UDim2.fromOffset(5,116),
-    BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=2,
-    ScrollBarImageColor3=T.Accent, ScrollingDirection=Enum.ScrollingDirection.Y,
+-- диагностика
+local diagBtn = Create("TextButton", {Size=UDim2.new(0,120,0,20),
+    Position=UDim2.fromOffset(200,90), BackgroundColor3=Color3.fromRGB(60,30,60),
+    Text="Диагностика", TextColor3=Color3.new(1,1,1), TextSize=11,
+    Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=Main})
+Corner(diagBtn, UDim.new(0,4))
+
+-- диагностический вывод (большой бокс)
+local diagFrame = Create("Frame", {Size=UDim2.new(1,-20,0,260),
+    Position=UDim2.fromOffset(10,120), BackgroundColor3=T.Sec,
+    Visible=false, Parent=Main})
+Corner(diagFrame, UDim.new(0,6))
+local diagBox = Create("ScrollingFrame", {Size=UDim2.new(1,-10,1,-30),
+    Position=UDim2.fromOffset(5,5), BackgroundTransparency=1,
+    BorderSizePixel=0, ScrollBarThickness=2, ScrollBarImageColor3=T.Accent,
+    AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(), Parent=diagFrame})
+Create("UIListLayout", {Padding=UDim.new(0,2), Parent=diagBox})
+local diagClose = Create("TextButton", {Size=UDim2.fromOffset(26,22),
+    Position=UDim2.new(1,-30,0,4), BackgroundColor3=Color3.fromRGB(80,30,30),
+    Text="×", TextColor3=Color3.new(1,1,1), TextSize=14,
+    Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=diagFrame})
+Corner(diagClose, UDim.new(0,4))
+bind(diagClose.MouseButton1Click:Connect(function() diagFrame.Visible = false end))
+
+local function diagAdd(txt, color)
+    local l = Create("TextLabel", {Size=UDim2.new(1,-4,0,0), BackgroundTransparency=1,
+        Text=txt, TextColor3=color or T.Text, TextSize=10, Font=Enum.Font.Code,
+        TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true,
+        AutomaticSize=Enum.AutomaticSize.Y, Parent=diagBox})
+end
+
+local function runDiagnostics()
+    for _, c in ipairs(diagBox:GetChildren()) do
+        if c:IsA("TextLabel") then c:Destroy() end
+    end
+    diagFrame.Visible = true
+
+    -- Speed candidates
+    diagAdd("=== SPEED CANDIDATES ===", T.Accent)
+    local hrp = getHRP()
+    local spd = readSpeed()
+    diagAdd(("Current: %s"):format(spd and tostring(spd) or "nil"), T.Accent2)
+    local found = 0
+    local pg = LP:FindFirstChild("PlayerGui")
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Text and d.Text:match("%d") then
+                local low = d.Text:lower()
+                local mark = (low:find("speed") or low:find("скор")) and " ★" or ""
+                diagAdd(("[%s] %q%s"):format(d.ClassName, d.Text:sub(1,40), mark))
+                found = found + 1
+                if found > 30 then break end
+            end
+        end
+    end
+    if found == 0 then diagAdd("(нет TextLabel с цифрами в PlayerGui)", T.Bad) end
+
+    -- Pet candidates
+    diagAdd("=== PET CANDIDATES ===", T.Accent)
+    local keys = {}
+    for _, z in ipairs(ZONES) do keys[z.key] = true end
+    local cnt = 0
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("BasePart") or v:IsA("Model") then
+            local nm = (v.Name or ""):lower()
+            for k in pairs(keys) do
+                if nm:find(k, 1, true) then
+                    local prompt = ""
+                    if v:IsA("BasePart") then
+                        if v:FindFirstChildOfClass("ProximityPrompt") then prompt = " [Prompt]" end
+                        if v:FindFirstChildOfClass("ClickDetector") then prompt = prompt .. " [Click]" end
+                    elseif v:IsA("Model") then
+                        if v:FindFirstChildWhichIsA("ProximityPrompt", true) then prompt = " [Prompt]" end
+                    end
+                    local p = posOf(v)
+                    local pstr = p and ("(%.0f,%.0f,%.0f)"):format(p.X,p.Y,p.Z) or ""
+                    diagAdd(("[%s] %q %s%s"):format(v.ClassName, v.Name, pstr, prompt))
+                    cnt = cnt + 1
+                    if cnt > 40 then break end
+                end
+            end
+            if cnt > 40 then break end
+        end
+    end
+    if cnt == 0 then
+        diagAdd("(ничего не найдено по ключам: stocking,lava,accordion,rose,liberty,coffin)", T.Bad)
+        diagAdd("Проверь, как реально называются объекты, или скинь скрин дерева Workspace.", T.Bad)
+    end
+end
+bind(diagBtn.MouseButton1Click:Connect(runDiagnostics))
+
+-- список локаций
+local Content = Create("ScrollingFrame", {Size=UDim2.new(1,-10,1,-140),
+    Position=UDim2.fromOffset(5,120), BackgroundTransparency=1,
+    BorderSizePixel=0, ScrollBarThickness=2, ScrollBarImageColor3=T.Accent,
+    ScrollingDirection=Enum.ScrollingDirection.Y,
     AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(),
-    ElasticBehavior=Enum.ElasticBehavior.Always, Parent=Main
-})
+    ElasticBehavior=Enum.ElasticBehavior.Always, Parent=Main})
 Create("UIPadding", {PaddingLeft=UDim.new(0,3), PaddingRight=UDim.new(0,3),
     PaddingBottom=UDim.new(0,10), Parent=Content})
 Create("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder, Parent=Content})
 
-local resetBtn = Create("TextButton", {
-    Size=UDim2.new(1,-20,0,30), Position=UDim2.new(0,10,1,-40),
-    BackgroundColor3=Color3.fromRGB(80,40,40), Text="Сбросить галочки",
-    TextColor3=Color3.new(1,1,1), TextSize=12, Font=Enum.Font.GothamBold,
-    AutoButtonColor=false, Parent=Main
-})
-Corner(resetBtn, UDim.new(0,8))
-
--- ================= СПИСОК ЛОКАЦИЙ =================
 local rows = {}
 local currentSpeed = 0
 local function fmtSpeed(n)
     if not n then return "?" end
-    if n >= 1000000 then return ("%.1fM"):format(n/1000000) end
+    if n >= 1000000 then return ("%.2fM"):format(n/1000000) end
     if n >= 1000 then return ("%.1fK"):format(n/1000) end
     return tostring(n)
 end
@@ -351,53 +398,33 @@ local function refreshList()
     for _, zone in ipairs(ZONES) do
         if currentSpeed >= zone.speedReq then
             local avail = (not zone.used)
-            local row = Create("TextButton", {
-                Size=UDim2.new(1,-6,0,42), BackgroundColor3=T.Sec,
-                Text="", AutoButtonColor=false, LayoutOrder=zone.id, Parent=Content
-            })
+            local row = Create("TextButton", {Size=UDim2.new(1,-6,0,42),
+                BackgroundColor3=T.Sec, Text="", AutoButtonColor=false,
+                LayoutOrder=zone.id, Parent=Content})
             Corner(row, UDim.new(0,8))
-            if avail then Stroke(row, T.Ok, 1.5, 0.2) end
-
-            Create("TextLabel", {
-                Size=UDim2.fromOffset(24,24), Position=UDim2.fromOffset(8,9),
-                BackgroundTransparency=1,
-                Text = avail and "✅" or "⬜",
-                TextColor3 = avail and T.Ok or T.Bad, TextSize=16,
-                Font=Enum.Font.GothamBold, Parent=row
-            })
-            Create("TextLabel", {
-                Size=UDim2.new(1,-100,0,16), Position=UDim2.fromOffset(40,4),
-                BackgroundTransparency=1, Text = ("Локация %d · %s"):format(zone.id, zone.pet),
-                TextColor3 = avail and T.Text or T.Bad, TextSize=12,
-                Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=row
-            })
-            Create("TextLabel", {
-                Size=UDim2.new(1,-100,0,14), Position=UDim2.fromOffset(40,22),
-                BackgroundTransparency=1,
-                Text = ("Треб. Speed: %s"):format(fmtSpeed(zone.speedReq)),
-                TextColor3 = T.Accent2, TextSize=10,
-                Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=row
-            })
-
-            local act = Create("TextButton", {
-                Size=UDim2.fromOffset(50,24), Position=UDim2.new(1,-58,0,9),
-                BackgroundColor3 = avail and T.Accent or T.Bad,
-                Text = avail and "ТП" or "—",
-                TextColor3=Color3.new(1,1,1), TextSize=11,
-                Font=Enum.Font.GothamBold, AutoButtonColor=false,
-                Active = avail, Parent=row
-            })
+            if avail then Create("UIStroke", {Color=T.Ok, Thickness=1.5, Transparency=0.2, Parent=row}) end
+            Create("TextLabel", {Size=UDim2.fromOffset(24,24), Position=UDim2.fromOffset(8,9),
+                BackgroundTransparency=1, Text=avail and "✅" or "⬜",
+                TextSize=16, Font=Enum.Font.GothamBold, Parent=row})
+            Create("TextLabel", {Size=UDim2.new(1,-100,0,16), Position=UDim2.fromOffset(40,4),
+                BackgroundTransparency=1, Text=("Локация %d · %s"):format(zone.id, zone.pet),
+                TextColor3=avail and T.Text or T.Bad, TextSize=12,
+                Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=row})
+            Create("TextLabel", {Size=UDim2.new(1,-100,0,14), Position=UDim2.fromOffset(40,22),
+                BackgroundTransparency=1, Text=("Speed ≥ %s"):format(fmtSpeed(zone.speedReq)),
+                TextColor3=T.Accent2, TextSize=10, Font=Enum.Font.Gotham,
+                TextXAlignment=Enum.TextXAlignment.Left, Parent=row})
+            local act = Create("TextButton", {Size=UDim2.fromOffset(50,24),
+                Position=UDim2.new(1,-58,0,9),
+                BackgroundColor3=avail and T.Accent or T.Bad,
+                Text=avail and "ТП" or "—", TextColor3=Color3.new(1,1,1),
+                TextSize=11, Font=Enum.Font.GothamBold, AutoButtonColor=false,
+                Active=avail, Parent=row})
             Corner(act, UDim.new(0,6))
-
             if avail then
-                bind(act.MouseButton1Click:Connect(function()
-                    setStatus(("Локация %d → старт"):format(zone.id))
-                    deliverPet(zone)
-                end))
-                bind(row.MouseButton1Click:Connect(function()
-                    setStatus(("Локация %d → старт"):format(zone.id))
-                    deliverPet(zone)
-                end))
+                local function go() setStatus(("Локация %d → старт"):format(zone.id)); deliverPet(zone) end
+                bind(act.MouseButton1Click:Connect(go))
+                bind(row.MouseButton1Click:Connect(go))
             end
             rows[#rows+1] = {root=row, zone=zone}
         end
@@ -405,119 +432,80 @@ local function refreshList()
 end
 _G.SNFT_REFRESH_LIST = refreshList
 
+local resetBtn = Create("TextButton", {Size=UDim2.new(1,-20,0,28),
+    Position=UDim2.new(0,10,1,-38), BackgroundColor3=Color3.fromRGB(80,40,40),
+    Text="Сбросить галочки", TextColor3=Color3.new(1,1,1), TextSize=12,
+    Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=Main})
+Corner(resetBtn, UDim.new(0,8))
 bind(resetBtn.MouseButton1Click:Connect(function()
     for _, z in ipairs(ZONES) do z.used = false end
-    notify("Галочки сброшены")
-    refreshList()
+    refreshList(); notify("Галочки сброшены")
 end))
 
--- ================= ОБНОВЛЕНИЕ =================
-local lastSpeedUpdate = 0
+-- обновление Speed / позиции
+local lastUpd = 0
 bind(RunService.Heartbeat:Connect(function()
     local hrp = getHRP()
     if hrp then
         local p = hrp.Position
-        posLabel.Text = ("Позиция: %.1f, %.1f, %.1f"):format(p.X, p.Y, p.Z)
+        posLabel.Text = ("Позиция: %.1f, %.1f, %.1f"):format(p.X,p.Y,p.Z)
     end
     local now = os.clock()
-    if now - lastSpeedUpdate > CFG.speedRefresh then
-        lastSpeedUpdate = now
+    if now - lastUpd > CFG.speedRefresh then
+        lastUpd = now
         local spd = readSpeed()
         if spd then
-            local old = currentSpeed
-            currentSpeed = spd
-            speedLabel.Text = ("Speed: %s"):format(fmtSpeed(spd))
-            if old ~= spd then refreshList() end
+            if currentSpeed ~= spd then currentSpeed = spd; refreshList() end
         else
-            speedLabel.Text = "Speed: — (открой Stats)"
+            currentSpeed = 0
+            if speedLbl.Text ~= "Speed (?) :" then speedLbl.Text = "Speed (?) :" end
         end
     end
 end))
 
--- ================= DRAG / OPEN / CLOSE =================
+-- drag + open/close
 local function MakeDraggable(handle, target, markDragged)
-    local dragging, dragStart, startPos, moved = false, nil, nil, false
-    bind(handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging=true; moved=false; dragStart=input.Position; startPos=target.Position
+    local dragging, ds, sp, moved = false, nil, nil, false
+    bind(handle.InputBegan:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
+            dragging=true; moved=false; ds=i.Position; sp=target.Position
         end
     end))
-    bind(handle.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging=false
-        end
+    bind(handle.InputEnded:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=false end
     end))
-    bind(UIS.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging=false
-        end
+    bind(UIS.InputEnded:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=false end
     end))
-    bind(UIS.InputChanged:Connect(function(input)
+    bind(UIS.InputChanged:Connect(function(i)
         if not dragging then return end
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            local delta = input.Position - dragStart
-            if delta.Magnitude > 4 then moved = true end
+        if i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch then
+            local d = i.Position - ds
+            if d.Magnitude > 4 then moved = true end
             if not moved then return end
-            target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset+delta.X, startPos.Y.Scale, startPos.Y.Offset+delta.Y)
+            target.Position = UDim2.new(sp.X.Scale, sp.X.Offset+d.X, sp.Y.Scale, sp.Y.Offset+d.Y)
             if markDragged then Main:SetAttribute("Dragged", true) end
         end
     end))
     return function() return moved end
 end
-local iconMoved = MakeDraggable(AD, AD, false)
+local iconMoved = MakeDraggable(Icon, Icon, false)
 MakeDraggable(Header, Main, true)
 
-local function openMenu()
-    Main.Visible = true; Main.BackgroundTransparency = 1; MainScale.Scale = 0.5
-    Play(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {BackgroundTransparency=0.05})
-    Play(MainScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale=1})
-    refreshList()
-end
-local function closeMenu()
-    Play(MainScale, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {Scale=0.5})
-    Play(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {BackgroundTransparency=1})
-    bindTask(task.delay(0.2, function()
-        if Main and Main.Parent then
-            Main.Visible=false; Main.BackgroundTransparency=0.05; MainScale.Scale=1
-        end
-    end))
-end
-bind(AD.MouseButton1Click:Connect(function()
+local function openMenu() Main.Visible = true; refreshList() end
+local function closeMenu() Main.Visible = false end
+bind(Icon.MouseButton1Click:Connect(function()
     if iconMoved() then return end
     if Main.Visible then closeMenu() else openMenu() end
 end))
 bind(Close.MouseButton1Click:Connect(closeMenu))
 
--- ================= ТЕМА =================
-local themeTargets = {
-    {AD,"TextColor3","Accent"},{AD,"BackgroundColor3","Bg"},{ADStroke,"Color","Accent"},
-    {Main,"BackgroundColor3","Bg"},{MainStroke,"Color","Accent"},
-    {Header,"BackgroundColor3","Sec"},{Title,"TextColor3","Accent"},
-    {ThemeBtn,"BackgroundColor3","Bg"},{ThemeBtn,"TextColor3","Text"},
-    {Close,"BackgroundColor3","Bg"},{Close,"TextColor3","Text"},
-    {Content,"ScrollBarImageColor3","Accent"},
-}
-local function applyTheme()
-    T = Themes[CurrentTheme]
-    for _, e in ipairs(themeTargets) do pcall(function() e[1][e[2]] = T[e[3]] end) end
-    refreshList()
-end
-bind(ThemeBtn.MouseButton1Click:Connect(function()
-    local i = 1
-    for k,v in ipairs(ThemeOrder) do if v == CurrentTheme then i = k; break end end
-    CurrentTheme = ThemeOrder[(i % #ThemeOrder) + 1]
-    applyTheme(); notify("Тема: "..CurrentTheme)
-end))
-
 refreshList()
 
--- ================= CLEANUP =================
 _G.SNFT_PICKER_CLEANUP = function()
     disconnectAll()
     pcall(function() if GUI then GUI:Destroy() end end)
-    _G.SNFT_PICKER = nil
-    _G.SNFT_PICKER_CLEANUP = nil
-    _G.SNFT_REFRESH_LIST = nil
+    _G.SNFT_PICKER = nil; _G.SNFT_PICKER_CLEANUP = nil; _G.SNFT_REFRESH_LIST = nil
 end
 
-notify("NFT Picker загружен. База: 345.7, 3.0, -0.2")
+notify("NFT Picker v2. Открой меню → Диагностика")
