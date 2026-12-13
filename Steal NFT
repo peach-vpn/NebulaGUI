@@ -1,4 +1,4 @@
--- file: steal_nft_global.lua -- executors: Delta, Xeno
+-- file: steal_nft_global_v2.lua -- executors: Delta, Xeno
 if _G.SNFT_CLEANUP then pcall(_G.SNFT_CLEANUP) end
 
 local Players    = game:GetService("Players")
@@ -14,8 +14,8 @@ local CFG = {
     flySpeed    = 1000,
     flyAccel    = 15,
     eBonus      = 10,                          -- +10 к MaxActivationDistance
-    boostHeight = 430,
     boostTarget = Vector3.new(165.5, 3.0, -0.8),
+    tpHeight    = 3,
 }
 
 local function notify(t)
@@ -119,7 +119,6 @@ local function flyTick(dt)
     end
     local cam = workspace.CurrentCamera
     local tv = Vector3.zero
-
     if Fly.Target then
         local d = Fly.Target - hrp.Position
         if d.Magnitude > 2 then
@@ -143,7 +142,6 @@ local function flyTick(dt)
         if UIS:IsKeyDown(Enum.KeyCode.Space) then tv = tv + Vector3.new(0,Fly.Speed,0) end
         if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then tv = tv - Vector3.new(0,Fly.Speed,0) end
     end
-
     local k = math.clamp(dt*Fly.Accel,0,1)
     _vel = _vel:Lerp(tv,k)
     _lv.VectorVelocity = _vel
@@ -172,63 +170,16 @@ LP.CharacterRemoving:Connect(function()
     setNoclip(false); _orig = {}; flyDestroy()
 end)
 
--- ============ BOOST ============
+-- ============ INSTANT BOOST ============
 local boostActive = false
-local boostRunning = false
 
-local function doBoost()
-    if boostRunning then return end
-    boostRunning = true
-    if not Fly.Enabled then flyStart() end
-    local savedSpeed = Fly.Speed
-    Fly.Speed = CFG.flySpeed
-
-    -- Phase 1: rise to 430 at current XZ
+local function instantBoost()
     local hrp = getHRP()
-    if hrp then
-        Fly.Target = Vector3.new(hrp.Position.X, CFG.boostHeight, hrp.Position.Z)
-    end
-    local t = 0
-    while Fly.Enabled and boostActive and t < 12 do
-        task.wait(0.1); t = t + 0.1
-        local h = getHRP(); if not h then break end
-        if h.Position.Y >= CFG.boostHeight - 8 then break end
-    end
-
-    -- Phase 2: horizontal to target XZ
-    if Fly.Enabled and boostActive then
-        Fly.Target = Vector3.new(CFG.boostTarget.X, CFG.boostHeight, CFG.boostTarget.Z)
-        t = 0
-        while Fly.Enabled and boostActive and t < 25 do
-            task.wait(0.1); t = t + 0.1
-            local h = getHRP(); if not h then break end
-            local dx = h.Position.X - CFG.boostTarget.X
-            local dz = h.Position.Z - CFG.boostTarget.Z
-            if math.sqrt(dx*dx + dz*dz) < 25 then break end
-        end
-    end
-
-    -- Phase 3: descend to target
-    if Fly.Enabled and boostActive then
-        Fly.Target = CFG.boostTarget
-        t = 0
-        while Fly.Enabled and boostActive and t < 15 do
-            task.wait(0.1); t = t + 0.1
-            local h = getHRP(); if not h then break end
-            if (h.Position - CFG.boostTarget).Magnitude < 6 then break end
-        end
-    end
-
-    Fly.Target = nil
-    Fly.Speed = savedSpeed
-    boostRunning = false
-    if boostActive then notify("Boost done") end
-end
-
-local function setBoost(on)
-    boostActive = on
-    if on then task.spawn(doBoost)
-    else Fly.Target = nil end
+    if not hrp then notify("Нет персонажа"); return end
+    pcall(function()
+        hrp.CFrame = CFrame.new(CFG.boostTarget + Vector3.new(0, CFG.tpHeight, 0))
+    end)
+    notify("Boost: TP → (165.5, 3, -0.8)")
 end
 
 -- ============ UI ============
@@ -274,8 +225,8 @@ local Icon = Create("TextButton", {Size=UDim2.fromOffset(56,56),
 Corner(Icon, UDim.new(1,0))
 Create("UIStroke", {Color=T.Accent, Thickness=2, Parent=Icon})
 
-local Main = Create("Frame", {Size=UDim2.fromOffset(320,360),
-    Position=UDim2.new(0.5,-160,0.5,-180), BackgroundColor3=T.Bg,
+local Main = Create("Frame", {Size=UDim2.fromOffset(320,340),
+    Position=UDim2.new(0.5,-160,0.5,-170), BackgroundColor3=T.Bg,
     Visible=false, ClipsDescendants=true, Parent=GUI})
 Corner(Main, UDim.new(0,12))
 Create("UIStroke", {Color=T.Accent, Thickness=1.5, Transparency=0.3, Parent=Main})
@@ -283,7 +234,7 @@ Create("UIStroke", {Color=T.Accent, Thickness=1.5, Transparency=0.3, Parent=Main
 local Header = Create("Frame", {Size=UDim2.new(1,0,0,38), BackgroundColor3=T.Sec, Parent=Main})
 Corner(Header, UDim.new(0,12))
 Create("TextLabel", {Size=UDim2.new(1,-50,1,0), Position=UDim2.fromOffset(12,0),
-    BackgroundTransparency=1, Text="SNFT · FLY + BOOST",
+    BackgroundTransparency=1, Text="SNFT · FLY + INSTANT BOOST",
     TextColor3=T.Accent, TextSize=14, Font=Enum.Font.GothamBold,
     TextXAlignment=Enum.TextXAlignment.Left, Parent=Header})
 local Close = Create("TextButton", {Size=UDim2.fromOffset(30,26),
@@ -313,7 +264,7 @@ bind(flyBtn.MouseButton1Click:Connect(function()
     setFlyBtnUI(Fly.Enabled)
 end))
 
--- Boost toggle
+-- Boost toggle (инстант)
 local boostBtn = Create("TextButton", {Size=UDim2.new(1,-20,0,36),
     Position=UDim2.fromOffset(10,108), BackgroundColor3=T.Sec,
     Text="  Boost: OFF", TextColor3=T.Text, TextSize=12,
@@ -321,13 +272,13 @@ local boostBtn = Create("TextButton", {Size=UDim2.new(1,-20,0,36),
     AutoButtonColor=false, Parent=Main})
 Corner(boostBtn, UDim.new(0,8))
 local function setBoostBtnUI(on)
-    boostBtn.Text = "  Boost: "..(on and "ON" or "OFF")
+    boostBtn.Text = "  Boost: "..(on and "ON (E=TP)" or "OFF")
     boostBtn.BackgroundColor3 = on and Color3.fromRGB(0,120,80) or T.Sec
 end
 bind(boostBtn.MouseButton1Click:Connect(function()
-    local ns = not boostActive
-    setBoost(ns)
-    setBoostBtnUI(ns)
+    boostActive = not boostActive
+    setBoostBtnUI(boostActive)
+    if boostActive then instantBoost() end
 end))
 
 -- Fly Speed slider
@@ -346,8 +297,8 @@ local speedBtn = Create("TextButton", {Size=UDim2.fromOffset(14,14),
     BackgroundColor3=Color3.new(1,1,1), Text="", Parent=speedBg})
 Corner(speedBtn, UDim.new(1,0))
 
--- E Bonus slider
-local E_MAX = 100
+-- E Bonus slider (max=10, default=10)
+local E_MAX = 10
 local eLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,14),
     Position=UDim2.fromOffset(10,186), BackgroundTransparency=1,
     Text="E Bonus: +"..CFG.eBonus, TextColor3=T.Text, TextSize=11,
@@ -404,10 +355,10 @@ local statusLabel = Create("TextLabel", {Size=UDim2.new(1,-20,0,18),
     Text="Status: idle", TextColor3=T.Accent2, TextSize=11,
     Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, Parent=Main})
 
-Create("TextLabel", {Size=UDim2.new(1,-20,0,60),
-    Position=UDim2.fromOffset(10,250), BackgroundTransparency=1,
-    Text=("Boost: rise Y=%d → fly to (%.0f, %.0f, %.0f)\nFly: F hotkey / toggle. WASD+Space/Ctrl\nNoclip авто при полёте")
-        :format(CFG.boostHeight, CFG.boostTarget.X, CFG.boostTarget.Y, CFG.boostTarget.Z),
+Create("TextLabel", {Size=UDim2.new(1,-20,0,70),
+    Position=UDim2.fromOffset(10,248), BackgroundTransparency=1,
+    Text=("Boost: ON → мгновенный TP на (%.1f, %.1f, %.1f).\nE при активном бусте — повторный TP.\nFly: F / тумблер. E Bonus +10 к промптам.")
+        :format(CFG.boostTarget.X, CFG.boostTarget.Y, CFG.boostTarget.Z),
     TextColor3=Color3.fromRGB(150,150,160), TextSize=10,
     Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
     TextWrapped=true, Parent=Main})
@@ -446,16 +397,18 @@ bind(Icon.MouseButton1Click:Connect(function()
 end))
 bind(Close.MouseButton1Click:Connect(function() Main.Visible = false end))
 
--- F hotkey
+-- горячие клавиши: F=fly, E=инстант буст при boostActive
 bind(UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
     if i.KeyCode == Enum.KeyCode.F then
         if Fly.Enabled then flyStop() else flyStart() end
         setFlyBtnUI(Fly.Enabled)
+    elseif i.KeyCode == Enum.KeyCode.E and boostActive then
+        instantBoost()
     end
 end))
 
--- sync UI + status
+-- sync
 local _lastFly, _lastBoost = nil, nil
 bind(RS.Heartbeat:Connect(function()
     local hrp = getHRP()
@@ -463,10 +416,8 @@ bind(RS.Heartbeat:Connect(function()
         local p = hrp.Position
         posLabel.Text = ("Pos: %.1f, %.1f, %.1f"):format(p.X,p.Y,p.Z)
     end
-    if boostRunning then statusLabel.Text = "Status: boosting..."
-    elseif Fly.Enabled then statusLabel.Text = "Status: flying"
+    if Fly.Enabled then statusLabel.Text = "Status: flying"
     else statusLabel.Text = "Status: idle" end
-
     if _lastFly ~= Fly.Enabled then setFlyBtnUI(Fly.Enabled); _lastFly = Fly.Enabled end
     if _lastBoost ~= boostActive then setBoostBtnUI(boostActive); _lastBoost = boostActive end
 end))
@@ -479,4 +430,4 @@ _G.SNFT_CLEANUP = function()
     _G.SNFT_CLEANUP = nil
 end
 
-notify("SNFT v5: Fly 1000 + Boost → (165.5, 3, -0.8). F=fly")
+notify("SNFT v2: Boost=мгновенный, E Bonus=10, F=fly")
