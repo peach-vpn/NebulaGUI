@@ -1,28 +1,47 @@
--- file: steal_nft_final.lua
+-- file: steal_nft_v4.lua
 -- executors: Delta, Xeno -- ПК/мобила
--- fly: LinearVelocity; скан: ProximityPrompt + ClickDetector + имена
--- UI: PlayerGui, иконка текстом, статус в меню (без консоли)
+-- v4 fixes: rig rebuild race (no lock across wait), synchronous flyBuild,
+--           viewport hook dedup, UIScale (no reflow), _drag cleanup,
+--           targetPos pcall, promptOwner Model-safe, base cache,
+--           scan invalidation via DescendantAdded/Removing, honest caps probe
+
+-- ===== cleanup previous =====
+if _G.SNFT_CLEANUP then pcall(_G.SNFT_CLEANUP) end
+do
+    local lp = game:GetService("Players").LocalPlayer
+    local pg = lp:FindFirstChild("PlayerGui")
+    if pg then
+        for _, c in ipairs(pg:GetChildren()) do
+            if c.Name == "SNFT_FINAL" then c:Destroy() end
+        end
+    end
+end
 
 local Players    = game:GetService("Players")
 local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local LP         = Players.LocalPlayer
-local Camera     = workspace.CurrentCamera
 
--- ================= КОНФИГ =================
-local CFG = {
-    enabled      = false,
-    flySpeed     = 60,
-    flyAccel     = 12,
-    flyHeight    = 10,
-    maxRange     = 2500,
-    collectLimit = 8,
-    jitter       = true,
-    notify       = true,
+-- ===== honest caps probe =====
+local CAPS = {
+    LinearVelocity   = pcall(function() return Enum.ForceLimitMode.PerAxis end),
+    AlignOrientation = pcall(function() return Enum.OrientationAlignmentMode.OneAttachment end),
+    VIM              = pcall(function() return game:GetService("VirtualInputManager") end),
+    fireClick        = pcall(function() return fireclickdetector end),
 }
-_G.SNFT = CFG  -- вместо getgenv (безопаснее)
 
+local CFG = {
+    enabled = false,
+    flySpeed = 60, flyAccel = 12, flyHeight = 10,
+    verticalMul = 1.0,
+    maxRange = 2500, collectLimit = 8,
+    jitter = true, notify = true, scanTTL = 1.5,
+}
+_G.SNFT = CFG
+
+local _conns = {}
+local function addConn(c) _conns[#_conns+1] = c; return c end
 local function notify(t)
     if not CFG.notify then return end
     pcall(function()
@@ -32,19 +51,15 @@ end
 local function rnd(a,b) return a + math.random()*(b-a) end
 local function sleep(a,b) task.wait(CFG.jitter and rnd(a,b) or a) end
 
--- ================= FLY (LinearVelocity) =================
+-- ================= FLY =================
 local Fly = {
-    Enabled      = false,
-    Speed        = CFG.flySpeed,
-    Accel        = CFG.flyAccel,
-    VerticalMul  = 1.0,
-    LockRotation = true,
-    SmoothCam    = true,
-    FlyHeight    = CFG.flyHeight,
-    Target       = nil,
+    Enabled=false, Speed=CFG.flySpeed, Accel=CFG.flyAccel,
+    VerticalMul=CFG.verticalMul, LockRotation=true, SmoothCam=true,
+    FlyHeight=CFG.flyHeight, Target=nil,
 }
-
 local _attach, _lv, _ao, _conn, _lastVel = nil, nil, nil, nil, Vector3.zero
+local _lastPos, _stuck = nil, 0
+local _buildBusy, _rebuildPending = false, false
 
 local function getHRP()
     local c = LP.Character
@@ -57,92 +72,125 @@ end
 
 local function flyDestroy()
     if _conn then pcall(function() _conn:Disconnect() end); _conn = nil end
-    if _lv then pcall(function() _lv:Destroy() end); _lv = nil end
-    if _ao then pcall(function() _ao:Destroy() end); _ao = nil end
-    if _attach then pcall(function() _attach:Destroy() end); _attach = nil end
+    if _lv then pcall(function() if _lv.Parent then _lv:Destroy() end end); _lv = nil end
+    if _ao then pcall(function() if _ao.Parent then _ao:Destroy() end end); _ao = nil end
+    if _attach then pcall(function() if _attach.Parent then _attach:Destroy() end end); _attach = nil end
     _lastVel = Vector3.zero
 end
 
+-- synchronous build: never yields. returns true on success, false otherwise.
+-- _buildBusy is a pure re-entrancy guard reset before return — no lock held across yield.
 local function flyBuild()
+    if _buildBusy then return false end
+    _buildBusy = true
     flyDestroy()
-    local hrp = getHRP()
-    if not hrp then return false end
-    _attach = Instance.new("Attachment"); _attach.Name = "FlyAttach"; _attach.Parent = hrp
-
-    _lv = Instance.new("LinearVelocity")
-    _lv.Attachment0    = _attach
-    _lv.MaxForce       = math.huge
-    _lv.ForceLimitMode = Enum.ForceLimitMode.PerAxis
-    _lv.MaxAxesForce   = Vector3.new(1e6, 1e6, 1e6)
-    _lv.VectorVelocity = Vector3.zero
-    _lv.Parent         = hrp
-
-    if Fly.LockRotation then
-        _ao = Instance.new("AlignOrientation")
-        _ao.Attachment0    = _attach
-        _ao.Mode           = Enum.OrientationAlignmentMode.OneAttachment
-        _ao.MaxTorque      = math.huge
-        _ao.Responsiveness = 200
-        _ao.CFrame         = Camera.CFrame.Rotation
-        _ao.Parent         = hrp
-    end
+    local ok = pcall(function()
+        local hrp = getHRP()
+        if not hrp then error("no-hrp") end
+        _attach = Instance.new("Attachment")
+        _attach.Name = "FlyAttach"; _attach.Parent = hrp
+        _lv = Instance.new("LinearVelocity")
+        _lv.Attachment0    = _attach
+        _lv.MaxForce       = math.huge
+        _lv.ForceLimitMode = Enum.ForceLimitMode.PerAxis
+        _lv.MaxAxesForce   = Vector3.new(1e6,1e6,1e6)
+        _lv.VectorVelocity = Vector3.zero
+        _lv.Parent         = hrp
+        if Fly.LockRotation then
+            _ao = Instance.new("AlignOrientation")
+            _ao.Attachment0    = _attach
+            _ao.Mode           = Enum.OrientationAlignmentMode.OneAttachment
+            _ao.MaxTorque      = math.huge
+            _ao.Responsiveness = 200
+            local cam = workspace.CurrentCamera
+            _ao.CFrame         = cam and cam.CFrame.Rotation or CFrame.new()
+            _ao.Parent         = hrp
+        end
+    end)
+    _buildBusy = false
+    if not ok then flyDestroy(); return false end
     return true
+end
+
+-- debounced rebuild: does NOT hold any lock across task.wait
+local function scheduleRebuild()
+    if _rebuildPending then return end
+    _rebuildPending = true
+    task.spawn(function()
+        task.wait(0.3)
+        _rebuildPending = false
+        if Fly.Enabled and not (_lv and _lv.Parent) then
+            flyBuild()
+        end
+    end)
+end
+
+-- safe position for BasePart / Model / Attachment / Vector3
+local function targetPos(t)
+    if not t then return nil end
+    if typeof(t) == "Vector3" then return t end
+    local ok, pos = pcall(function()
+        if t:IsA("BasePart") then return t.Position end
+        if t:IsA("Model") then return t:GetPivot().Position end
+        if t:IsA("Attachment") then return t.WorldPosition end
+        return nil
+    end)
+    return ok and pos or nil
 end
 
 local function flyTick(dt)
     if not Fly.Enabled then return end
-    local hrp = getHRP()
-    if not hrp then return end
+    local hrp = getHRP(); if not hrp then return end
     if not _lv or not _lv.Parent then
         if not flyBuild() then return end
         hrp = getHRP(); if not hrp then return end
     end
     local hum = getHum()
-    if not hum or hum.Health <= 0 then return end
-
+    if not hum or hum.Health <= 0 then
+        if _lv and _lv.Parent then _lv.VectorVelocity = Vector3.zero end
+        _lastVel = Vector3.zero
+        return
+    end
+    local cam = workspace.CurrentCamera
     local targetVel = Vector3.zero
-
-    if Fly.Target then
-        local tpos
-        if typeof(Fly.Target) == "Vector3" then tpos = Fly.Target
-        else tpos = Fly.Target.Position end
-        local delta = tpos - hrp.Position
-        local hd = Vector3.new(delta.X, 0, delta.Z).Magnitude
-        local targetY = tpos.Y + math.clamp(hd, 0, Fly.FlyHeight)
-        local goal = Vector3.new(tpos.X, targetY, tpos.Z)
-        local d = goal - hrp.Position
-        if d.Magnitude > 2 then
-            targetVel = d.Unit * math.min(Fly.Speed, d.Magnitude * 3)
+    if Fly.Target and Fly.Target.Parent then
+        local tpos = targetPos(Fly.Target)
+        if tpos then
+            local delta = tpos - hrp.Position
+            local hd = Vector3.new(delta.X, 0, delta.Z).Magnitude
+            local targetY = tpos.Y + math.clamp(hd, 0, Fly.FlyHeight)
+            local goal = Vector3.new(tpos.X, targetY, tpos.Z)
+            local d = goal - hrp.Position
+            if d.Magnitude > 2 then
+                targetVel = d.Unit * math.min(Fly.Speed, d.Magnitude * 3)
+            end
         end
     else
         local move = hum.MoveDirection
-        local look = Camera.CFrame.LookVector
+        local look = cam and cam.CFrame.LookVector or Vector3.new(0,0,-1)
         if move.Magnitude > 0.05 then
             local forward = Vector3.new(look.X, 0, look.Z)
             forward = forward.Magnitude > 0.01 and forward.Unit or Vector3.new(0,0,-1)
             local right = Vector3.new(forward.Z, 0, -forward.X)
             local flat = Vector3.new(move.X, 0, move.Z)
             if flat.Magnitude > 0.01 then flat = flat.Unit end
-            local f = flat:Dot(forward)
-            local r = flat:Dot(right)
-            local dir = forward * f + right * r
+            local f = flat:Dot(forward); local r = flat:Dot(right)
+            local dir = forward*f + right*r
             if dir.Magnitude > 0.01 then dir = dir.Unit end
             targetVel = dir * Fly.Speed
             if f > 0.1 then
-                targetVel = targetVel + Vector3.new(0, look.Y * Fly.Speed * f * Fly.VerticalMul, 0)
+                targetVel = targetVel + Vector3.new(0, look.Y*Fly.Speed*f*Fly.VerticalMul, 0)
             end
         end
     end
-
     local k = math.clamp(dt * Fly.Accel, 0, 1)
     _lastVel = _lastVel:Lerp(targetVel, k)
     _lv.VectorVelocity = _lastVel
-
-    if Fly.LockRotation and _ao and _ao.Parent then
+    if Fly.LockRotation and _ao and _ao.Parent and cam then
         if Fly.SmoothCam then
-            _ao.CFrame = _ao.CFrame:Lerp(Camera.CFrame.Rotation, math.clamp(dt*20,0,1))
+            _ao.CFrame = _ao.CFrame:Lerp(cam.CFrame.Rotation, math.clamp(dt*20,0,1))
         else
-            _ao.CFrame = Camera.CFrame.Rotation
+            _ao.CFrame = cam.CFrame.Rotation
         end
     end
 end
@@ -160,14 +208,21 @@ function Fly.Stop()
 end
 function Fly.SetSpeed(v) Fly.Speed = math.clamp(v, 10, 500) end
 
-LP.CharacterAdded:Connect(function()
-    if Fly.Enabled then task.wait(0.3); if Fly.Enabled then flyBuild() end end
-end)
-LP.CharacterRemoving:Connect(function() flyDestroy() end)
+addConn(LP.CharacterAdded:Connect(function()
+    _lastPos, _stuck = nil, 0
+    Fly.Target = nil
+    flyDestroy()
+    if Fly.Enabled then scheduleRebuild() end
+end))
+addConn(LP.CharacterRemoving:Connect(function()
+    flyDestroy()
+    _lastPos, _stuck = nil, 0
+end))
 
--- ================= СКАН ЦЕЛЕЙ =================
-local function isPlayerChar(part)
-    local p = part
+-- ================= SCAN =================
+local function isPlayerChar(inst)
+    if not inst then return false end
+    local p = inst
     while p and p ~= workspace do
         if p:IsA("Model") and Players:GetPlayerFromCharacter(p) then return true end
         p = p.Parent
@@ -175,28 +230,60 @@ local function isPlayerChar(part)
     return false
 end
 
+-- returns BasePart or Model or nil — targetPos handles both
+local function promptOwner(pr)
+    local p = pr.Parent
+    local depth = 0
+    while p and p ~= workspace and depth < 12 do
+        if p:IsA("BasePart") then return p end
+        if p:IsA("Model") then return p end
+        if p:IsA("Attachment") and p.Parent and p.Parent:IsA("BasePart") then
+            return p.Parent
+        end
+        p = p.Parent
+        depth = depth + 1
+    end
+    return nil
+end
+
+-- base cache
+local _baseCache, _baseTime = nil, 0
+local BASE_TTL = 5
+
 local function findBase()
-    local best
+    if _baseCache and _baseCache.Parent and os.clock() - _baseTime < BASE_TTL then
+        return _baseCache
+    end
+    local weak = {}
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("BasePart") and not isPlayerChar(v) then
             local n = v.Name:lower()
-            if n:find("base") or n:find("deposit") or n:find("sell") then return v end
+            if n == "base" or n:find("basezone") or n:find("deposit") or n:find("sellzone") then
+                _baseCache, _baseTime = v, os.clock()
+                return v
+            end
+            if n:find("base") then weak[#weak+1] = v end
         end
     end
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("SpawnLocation") then best = v; break end
+    local result = weak[1]
+    if not result then
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v:IsA("SpawnLocation") then result = v; break end
+        end
     end
-    return best
+    _baseCache, _baseTime = result, os.clock()
+    return result
 end
 
 local function scorePart(part, basePos)
     local s = 0
+    local pos = targetPos(part)
     for _, k in ipairs({"Rarity","Tier","Price","Value","Worth","Level","Rank"}) do
         local v = part:GetAttribute(k) or (part.Parent and part.Parent:GetAttribute(k))
         if type(v)=="number" then s = s + v*10
         elseif type(v)=="string" then s = s + #v end
     end
-    if basePos then s = s + (part.Position - basePos).Magnitude / 40 end
+    if basePos and pos then s = s + (pos - basePos).Magnitude / 40 end
     local pn = (part.Parent and part.Parent.Name or ""):lower()
     local nm = part.Name:lower()
     local combined = pn .. "_" .. nm
@@ -204,41 +291,56 @@ local function scorePart(part, basePos)
               or combined:match("lvl(%d+)") or combined:match("tier(%d+)")
     if zn then s = s + tonumber(zn)*8 end
     if combined:find("legend") or combined:find("mythic") then s = s + 50 end
-    if combined:find("epic")   then s = s + 30 end
-    if combined:find("rare")   then s = s + 15 end
+    if combined:find("epic") then s = s + 30 end
+    if combined:find("rare") then s = s + 15 end
     return s
 end
 
-local function scanTargets(basePos, hrpPos)
-    local seen, out = {}, {}
+local _lastScan, _scanCache, _cacheRange = 0, {}, -1
 
+local function scanTargets(basePos, hrpPos)
+    local now = os.clock()
+    if _cacheRange == CFG.maxRange and now - _lastScan < CFG.scanTTL and #_scanCache > 0 then
+        local out = {}
+        for _, t in ipairs(_scanCache) do
+            if t.part and t.part.Parent then
+                local pos = targetPos(t.part)
+                if pos then
+                    out[#out+1] = {
+                        part = t.part, prompt = t.prompt, kind = t.kind,
+                        score = scorePart(t.part, basePos),
+                        dist = (pos - hrpPos).Magnitude,
+                    }
+                end
+            end
+        end
+        table.sort(out, function(a,b)
+            if math.abs(a.score-b.score) < 0.5 then return a.dist < b.dist end
+            return a.score > b.score
+        end)
+        return out
+    end
+    local seen, out = {}, {}
     local function add(part, prompt, kind)
         if not part or seen[part] then return end
         if isPlayerChar(part) then return end
         local nm = part.Name:lower()
         if nm:find("base") or nm:find("deposit") then return end
         seen[part] = true
-        local d = basePos and (part.Position - basePos).Magnitude or 0
+        local pos = targetPos(part)
+        if not pos then return end
+        local d = basePos and (pos - basePos).Magnitude or 0
         if d <= CFG.maxRange then
-            table.insert(out, {
-                part   = part,
-                prompt = prompt,
-                kind   = kind,
-                score  = scorePart(part, basePos),
-                dist   = (part.Position - hrpPos).Magnitude,
-            })
+            out[#out+1] = {
+                part = part, prompt = prompt, kind = kind,
+                score = scorePart(part, basePos),
+                dist = (pos - hrpPos).Magnitude,
+            }
         end
     end
-
     for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("ProximityPrompt") then
-            local p = v.Parent
-            while p and not p:IsA("BasePart") do p = p.Parent end
-            add(p, v, "prompt")
-        elseif v:IsA("ClickDetector") then
-            local p = v.Parent
-            while p and not p:IsA("BasePart") do p = p.Parent end
-            add(p, v, "click")
+        if v:IsA("ProximityPrompt") then add(promptOwner(v), v, "prompt")
+        elseif v:IsA("ClickDetector") then add(promptOwner(v), v, "click")
         elseif v:IsA("BasePart") then
             local n = v.Name:lower()
             local pn = (v.Parent and v.Parent.Name or ""):lower()
@@ -251,45 +353,83 @@ local function scanTargets(basePos, hrpPos)
             end
         end
     end
-
     table.sort(out, function(a,b)
         if math.abs(a.score-b.score) < 0.5 then return a.dist < b.dist end
         return a.score > b.score
     end)
+    _lastScan, _scanCache, _cacheRange = now, out, CFG.maxRange
     return out
 end
 
--- ================= ВЗАИМОДЕЙСТВИЕ =================
+-- event-driven invalidation: reset TTL when target-relevant objects appear/disappear
+local function relevantName(n)
+    if not n or n == "" then return false end
+    n = n:lower()
+    return n:find("nft") or n:find("loot") or n:find("collect")
+        or n:find("coin") or n:find("token") or n:find("rare")
+        or n:find("epic") or n:find("legend") or n:find("mythic")
+        or n:find("pickup") or n:find("item") or n:find("base")
+end
+addConn(workspace.DescendantAdded:Connect(function(d)
+    if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then
+        _lastScan = 0
+    elseif d:IsA("BasePart") then
+        local pn = (d.Parent and d.Parent.Name or "")
+        if relevantName(d.Name) or relevantName(pn) then
+            _lastScan = 0
+            if d.Name:lower():find("base") then _baseCache, _baseTime = nil, 0 end
+        end
+    end
+end))
+addConn(workspace.DescendantRemoving:Connect(function(d)
+    if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then
+        _lastScan = 0
+    elseif d:IsA("BasePart") then
+        if _baseCache == d then _baseCache, _baseTime = nil, 0 end
+        if relevantName(d.Name) then _lastScan = 0 end
+    end
+end))
+
+-- ================= INTERACT =================
+-- returns (called, how) — called = pcall success, how = which mechanism / err
 local function interact(item)
-    if not item or not item.part then return false end
-    local pr = item.prompt or item.part:FindFirstChildOfClass("ProximityPrompt")
-                    or item.part:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if pr then
-        pcall(function()
-            pr:InputHoldBegin()
-            task.wait(math.max((pr.HoldDuration or 0) + 0.05, 0.1))
-            pr:InputHoldEnd()
+    if not item then return false, "no-item" end
+    local obj = item.prompt
+    if obj and obj:IsA("ProximityPrompt") then
+        local called = pcall(function()
+            obj:InputHoldBegin()
+            task.wait(math.max((obj.HoldDuration or 0) + 0.05, 0.1))
+            obj:InputHoldEnd()
         end)
-        return true
+        return called, called and "prompt" or "prompt-err"
     end
-    local cd = item.part:FindFirstChildOfClass("ClickDetector")
-    if cd then
-        pcall(function() fireclickdetector(cd) end)
-        return true
+    if obj and obj:IsA("ClickDetector") then
+        local called = pcall(function() fireclickdetector(obj) end)
+        return called, called and "click" or "click-err"
     end
-    pcall(function()
+    local part = item.part
+    if part then
+        local cd = part:FindFirstChildOfClass("ClickDetector")
+        if not cd and part:IsA("Model") then
+            cd = part:FindFirstChildWhichIsA("ClickDetector", true)
+        end
+        if cd then
+            local called = pcall(function() fireclickdetector(cd) end)
+            return called, called and "click" or "click-err"
+        end
+    end
+    local called = pcall(function()
         local vim = game:GetService("VirtualInputManager")
         vim:SendKeyEvent(true, "E", false, game); task.wait(0.08)
         vim:SendKeyEvent(false, "E", false, game)
     end)
-    return false
+    return called, called and "E" or "E-err"
 end
 
--- ================= АНТИ-ЗАСТРЕВАНИЕ =================
-local _lastPos, _stuck = nil, 0
-local function antiStuck(hrp)
+-- ================= ANTI-STUCK =================
+local function antiStuck(hrp, dt)
     if _lastPos and (hrp.Position - _lastPos).Magnitude < 0.6 then
-        _stuck = _stuck + 0.1
+        _stuck = _stuck + (dt or 0.05)
         if _stuck > 2.5 then
             hrp.CFrame = hrp.CFrame + hrp.CFrame.RightVector * 5
             _stuck = 0
@@ -299,6 +439,11 @@ local function antiStuck(hrp)
 end
 
 -- ================= UI =================
+local function viewport()
+    local cam = workspace.CurrentCamera
+    return cam and cam.ViewportSize or Vector2.new(800, 600)
+end
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "SNFT_FINAL"
 gui.ResetOnSpawn = false
@@ -308,272 +453,340 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LP:WaitForChild("PlayerGui")
 
 pcall(function()
-    StarterGui:SetCore("SendNotification", {
-        Title = "SNFT", Text = "UI loaded", Duration = 2,
-    })
+    StarterGui:SetCore("SendNotification", {Title="SNFT", Text="UI v4 loaded", Duration=2})
 end)
 
+-- icon
 local icon = Instance.new("TextButton")
-icon.Size = UDim2.new(0, 56, 0, 56)
-icon.Position = UDim2.new(0, 15, 0, 80)
-icon.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
-icon.Text = "NFT"
-icon.TextSize = 16
+icon.Size = UDim2.new(0,56,0,56)
+icon.Position = UDim2.new(0,15,0,80)
+icon.BackgroundColor3 = Color3.fromRGB(28,28,38)
+icon.Text = "NFT"; icon.TextSize = 16
 icon.Font = Enum.Font.GothamBold
-icon.TextColor3 = Color3.fromRGB(0, 200, 255)
-icon.BorderSizePixel = 0
-icon.AutoButtonColor = false
-icon.Visible = true
-icon.Active = true
-icon.ZIndex = 100
+icon.TextColor3 = Color3.fromRGB(0,200,255)
+icon.BorderSizePixel = 0; icon.AutoButtonColor = false
+icon.Active = true; icon.ZIndex = 100
 icon.Parent = gui
-Instance.new("UICorner", icon).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", icon).CornerRadius = UDim.new(0,14)
 local istroke = Instance.new("UIStroke", icon)
-istroke.Color = Color3.fromRGB(0, 180, 255)
-istroke.Thickness = 2
+istroke.Color = Color3.fromRGB(0,180,255); istroke.Thickness = 2
 
+-- base-size frame; UIScale handles responsiveness
+local BASE_W, BASE_H = 270, 430
 local menu = Instance.new("Frame")
-menu.Size = UDim2.new(0, 270, 0, 390)
-menu.Position = UDim2.new(0, 85, 0.5, -195)
-menu.BackgroundColor3 = Color3.fromRGB(18, 18, 26)
-menu.BorderSizePixel = 0
-menu.Visible = false
-menu.ZIndex = 50
+menu.Size = UDim2.new(0, BASE_W, 0, BASE_H)
+menu.Position = UDim2.new(0, 85, 0.5, -BASE_H/2)
+menu.BackgroundColor3 = Color3.fromRGB(18,18,26)
+menu.BorderSizePixel = 0; menu.Visible = false; menu.ZIndex = 50
 menu.Parent = gui
-Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", menu).CornerRadius = UDim.new(0,14)
 local mst = Instance.new("UIStroke", menu)
-mst.Color = Color3.fromRGB(0, 180, 255)
-mst.Thickness = 1.5
+mst.Color = Color3.fromRGB(0,180,255); mst.Thickness = 1.5
 
+local uiScale = Instance.new("UIScale"); uiScale.Parent = menu; uiScale.Scale = 1
+
+local _vpConn = nil
+local function applyLayout()
+    local v = viewport()
+    local scale = math.min(1, (v.X - 40) / BASE_W, (v.Y - 40) / BASE_H)
+    scale = math.max(scale, 0.4)
+    uiScale.Scale = scale
+    local w, h = BASE_W * scale, BASE_H * scale
+    local x = math.clamp(85, 5, math.max(5, v.X - w - 5))
+    local y = math.clamp((v.Y - h) / 2, 5, math.max(5, v.Y - h - 5))
+    menu.Position = UDim2.new(0, x, 0, y)
+end
+local function hookViewport()
+    if _vpConn then pcall(function() _vpConn:Disconnect() end); _vpConn = nil end
+    local cam = workspace.CurrentCamera
+    if cam then
+        _vpConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyLayout)
+        addConn(_vpConn)
+    end
+    applyLayout()
+end
+hookViewport()
+addConn(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    task.defer(hookViewport)
+end))
+
+-- title + close
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -40, 0, 34)
-title.Position = UDim2.new(0, 14, 0, 8)
-title.BackgroundTransparency = 1
-title.Text = "NFT FARM · FLY"
-title.TextColor3 = Color3.fromRGB(0, 200, 255)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 14
+title.Size = UDim2.new(1,-40,0,34); title.Position = UDim2.new(0,14,0,8)
+title.BackgroundTransparency = 1; title.Text = "NFT FARM · FLY v4"
+title.TextColor3 = Color3.fromRGB(0,200,255)
+title.Font = Enum.Font.GothamBold; title.TextSize = 14
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.ZIndex = 51
-title.Parent = menu
+title.ZIndex = 51; title.Parent = menu
 
 local close = Instance.new("TextButton")
-close.Size = UDim2.new(0, 26, 0, 26)
-close.Position = UDim2.new(1, -34, 0, 10)
-close.BackgroundColor3 = Color3.fromRGB(60, 30, 30)
-close.Text = "×"
-close.TextColor3 = Color3.new(1, 1, 1)
-close.Font = Enum.Font.GothamBold
-close.TextSize = 16
-close.ZIndex = 52
-close.Parent = menu
-Instance.new("UICorner", close).CornerRadius = UDim.new(0, 8)
-close.MouseButton1Click:Connect(function() menu.Visible = false end)
+close.Size = UDim2.new(0,26,0,26); close.Position = UDim2.new(1,-34,0,10)
+close.BackgroundColor3 = Color3.fromRGB(60,30,30); close.Text = "×"
+close.TextColor3 = Color3.new(1,1,1); close.Font = Enum.Font.GothamBold
+close.TextSize = 16; close.ZIndex = 52; close.Parent = menu
+Instance.new("UICorner", close).CornerRadius = UDim.new(0,8)
+addConn(close.MouseButton1Click:Connect(function() menu.Visible = false end))
 
+-- status (also reports caps at startup)
 local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, -28, 0, 20)
-status.Position = UDim2.new(0, 14, 0, 44)
+status.Size = UDim2.new(1,-28,0,20); status.Position = UDim2.new(0,14,0,44)
 status.BackgroundTransparency = 1
-status.Text = "Целей: — | Фаза: idle"
-status.TextColor3 = Color3.fromRGB(180, 220, 180)
-status.Font = Enum.Font.Gotham
-status.TextSize = 12
+local capsFlags = {}
+if not CAPS.LinearVelocity   then capsFlags[#capsFlags+1] = "noLV" end
+if not CAPS.AlignOrientation then capsFlags[#capsFlags+1] = "noAO" end
+if not CAPS.fireClick        then capsFlags[#capsFlags+1] = "noFire" end
+status.Text = #capsFlags > 0 and ("⚠ "..table.concat(capsFlags, ",")) or "caps ok | idle"
+status.TextColor3 = Color3.fromRGB(180,220,180)
+status.Font = Enum.Font.Gotham; status.TextSize = 12
 status.TextXAlignment = Enum.TextXAlignment.Left
-status.ZIndex = 51
-status.Parent = menu
+status.ZIndex = 51; status.Parent = menu
+local function setStatus(txt) status.Text = txt end
 
--- перетаскивание
+-- menu drag
 local drag, dStart, sPos
-title.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+addConn(title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+    or i.UserInputType == Enum.UserInputType.Touch then
         drag = true; dStart = i.Position; sPos = menu.Position
     end
-end)
-UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        drag = false
-    end
-end)
-UIS.InputChanged:Connect(function(i)
-    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+end))
+addConn(UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+    or i.UserInputType == Enum.UserInputType.Touch then drag = false end
+end))
+addConn(UIS.InputChanged:Connect(function(i)
+    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement
+    or i.UserInputType == Enum.UserInputType.Touch) then
         local d = i.Position - dStart
-        menu.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+        menu.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset+d.X,
+                                   sPos.Y.Scale, sPos.Y.Offset+d.Y)
     end
-end)
+end))
 
--- слайдер
-local function slider(y, label, min, max, init, cb)
+-- unified slider drag (single handler for all sliders)
+local _drag = {}
+addConn(UIS.InputChanged:Connect(function(i)
+    if i.UserInputType ~= Enum.UserInputType.MouseMovement
+    and i.UserInputType ~= Enum.UserInputType.Touch then return end
+    for btn, data in pairs(_drag) do
+        if data.dragging and data.bg.AbsoluteSize.X > 0 then
+            local r = math.clamp(
+                (i.Position.X - data.bg.AbsolutePosition.X) / data.bg.AbsoluteSize.X, 0, 1)
+            data.fill.Size = UDim2.new(r, 0, 1, 0)
+            btn.Position = UDim2.new(r, -7, 0, -4)
+            local v = math.floor(data.min + r*(data.max - data.min))
+            data.label.Text = data.fmt(v)
+            data.cb(v)
+        end
+    end
+end))
+addConn(UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+    or i.UserInputType == Enum.UserInputType.Touch then
+        for _, data in pairs(_drag) do data.dragging = false end
+    end
+end))
+
+local function slider(y, fmt, min, max, init, cb)
     local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -28, 0, 16)
-    l.Position = UDim2.new(0, 14, 0, y)
-    l.BackgroundTransparency = 1
-    l.Text = label .. ": " .. init
-    l.TextColor3 = Color3.fromRGB(200, 200, 200)
-    l.Font = Enum.Font.Gotham
-    l.TextSize = 12
+    l.Size = UDim2.new(1,-28,0,16); l.Position = UDim2.new(0,14,0,y)
+    l.BackgroundTransparency = 1; l.Text = fmt(init)
+    l.TextColor3 = Color3.fromRGB(200,200,200)
+    l.Font = Enum.Font.Gotham; l.TextSize = 12
     l.TextXAlignment = Enum.TextXAlignment.Left
-    l.ZIndex = 51
-    l.Parent = menu
+    l.ZIndex = 51; l.Parent = menu
 
     local bg = Instance.new("Frame")
-    bg.Size = UDim2.new(1, -28, 0, 6)
-    bg.Position = UDim2.new(0, 14, 0, y + 18)
-    bg.BackgroundColor3 = Color3.fromRGB(45, 45, 60)
-    bg.ZIndex = 51
-    bg.Parent = menu
-    Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 3)
+    bg.Size = UDim2.new(1,-28,0,6); bg.Position = UDim2.new(0,14,0,y+18)
+    bg.BackgroundColor3 = Color3.fromRGB(45,45,60)
+    bg.ZIndex = 51; bg.Parent = menu
+    Instance.new("UICorner", bg).CornerRadius = UDim.new(0,3)
 
     local fill = Instance.new("Frame")
-    fill.Size = UDim2.new((init - min) / (max - min), 0, 1, 0)
-    fill.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
-    fill.ZIndex = 52
-    fill.Parent = bg
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 3)
+    fill.Size = UDim2.new((init-min)/(max-min),0,1,0)
+    fill.BackgroundColor3 = Color3.fromRGB(0,170,255)
+    fill.ZIndex = 52; fill.Parent = bg
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(0,3)
 
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, 14, 0, 14)
-    btn.Position = UDim2.new((init - min) / (max - min), -7, 0, -4)
-    btn.BackgroundColor3 = Color3.new(1, 1, 1)
-    btn.Text = ""
-    btn.ZIndex = 53
-    btn.Parent = bg
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
+    btn.Size = UDim2.new(0,14,0,14)
+    btn.Position = UDim2.new((init-min)/(max-min),-7,0,-4)
+    btn.BackgroundColor3 = Color3.new(1,1,1)
+    btn.Text = ""; btn.ZIndex = 53; btn.Parent = bg
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(1,0)
 
-    local d = false
-    btn.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then d = true end
-    end)
-    UIS.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then d = false end
-    end)
-    UIS.InputChanged:Connect(function(i)
-        if d and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local r = math.clamp((i.Position.X - bg.AbsolutePosition.X) / bg.AbsoluteSize.X, 0, 1)
-            fill.Size = UDim2.new(r, 0, 1, 0)
-            btn.Position = UDim2.new(r, -7, 0, -4)
-            local v = math.floor(min + r * (max - min))
-            l.Text = label .. ": " .. v
-            cb(v)
+    _drag[btn] = {bg=bg, fill=fill, label=l, min=min, max=max, fmt=fmt, cb=cb, dragging=false}
+    addConn(btn.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            _drag[btn].dragging = true
         end
-    end)
+    end))
 end
 
-slider(70,  "Скорость",       10, 120, CFG.flySpeed,     function(v) CFG.flySpeed = v; Fly.Speed = v end)
-slider(112, "Высота",         2,  40,  CFG.flyHeight,    function(v) CFG.flyHeight = v; Fly.FlyHeight = v end)
-slider(154, "Дальность",      500, 5000, CFG.maxRange,   function(v) CFG.maxRange = v end)
-slider(196, "Собрать до базы", 1, 20,  CFG.collectLimit, function(v) CFG.collectLimit = v end)
+slider(70, function(v) return "Скорость: "..v end, 10, 120, CFG.flySpeed,
+    function(v) CFG.flySpeed = v; Fly.Speed = v end)
+slider(112, function(v) return "Высота: "..v end, 2, 40, CFG.flyHeight,
+    function(v) CFG.flyHeight = v; Fly.FlyHeight = v end)
+slider(154, function(v) return "Дальность: "..v end, 500, 5000, CFG.maxRange,
+    function(v) CFG.maxRange = v end)
+slider(196, function(v) return "Собрать до базы: "..v end, 1, 20, CFG.collectLimit,
+    function(v) CFG.collectLimit = v end)
+slider(238, function(v) return ("Верт. множитель: %.1f"):format(v/10) end,
+    1, 30, math.floor(CFG.verticalMul*10),
+    function(v) CFG.verticalMul = v/10; Fly.VerticalMul = v/10 end)
 
 local jit = Instance.new("TextButton")
-jit.Size = UDim2.new(1, -28, 0, 30)
-jit.Position = UDim2.new(0, 14, 0, 240)
-jit.BackgroundColor3 = CFG.jitter and Color3.fromRGB(0, 120, 80) or Color3.fromRGB(35, 35, 48)
-jit.Text = "  Джиттер траектории"
-jit.TextColor3 = Color3.fromRGB(220, 220, 220)
-jit.Font = Enum.Font.Gotham
-jit.TextSize = 12
+jit.Size = UDim2.new(1,-28,0,30); jit.Position = UDim2.new(0,14,0,282)
+jit.BackgroundColor3 = CFG.jitter and Color3.fromRGB(0,120,80) or Color3.fromRGB(35,35,48)
+jit.Text = "  Джиттер задержек"
+jit.TextColor3 = Color3.fromRGB(220,220,220)
+jit.Font = Enum.Font.Gotham; jit.TextSize = 12
 jit.TextXAlignment = Enum.TextXAlignment.Left
-jit.AutoButtonColor = false
-jit.ZIndex = 51
-jit.Parent = menu
-Instance.new("UICorner", jit).CornerRadius = UDim.new(0, 8)
-jit.MouseButton1Click:Connect(function()
+jit.AutoButtonColor = false; jit.ZIndex = 51; jit.Parent = menu
+Instance.new("UICorner", jit).CornerRadius = UDim.new(0,8)
+addConn(jit.MouseButton1Click:Connect(function()
     CFG.jitter = not CFG.jitter
-    jit.BackgroundColor3 = CFG.jitter and Color3.fromRGB(0, 120, 80) or Color3.fromRGB(35, 35, 48)
-end)
+    jit.BackgroundColor3 = CFG.jitter and Color3.fromRGB(0,120,80) or Color3.fromRGB(35,35,48)
+end))
+
+local manualFly = false
+local flyBtn = Instance.new("TextButton")
+flyBtn.Size = UDim2.new(1,-28,0,30); flyBtn.Position = UDim2.new(0,14,0,318)
+flyBtn.BackgroundColor3 = Color3.fromRGB(35,35,48)
+flyBtn.Text = "  Ручной Fly (F)"
+flyBtn.TextColor3 = Color3.fromRGB(220,220,220)
+flyBtn.Font = Enum.Font.Gotham; flyBtn.TextSize = 12
+flyBtn.TextXAlignment = Enum.TextXAlignment.Left
+flyBtn.AutoButtonColor = false; flyBtn.ZIndex = 51; flyBtn.Parent = menu
+Instance.new("UICorner", flyBtn).CornerRadius = UDim.new(0,8)
+
+local function setManualFly(on)
+    manualFly = on
+    flyBtn.BackgroundColor3 = on and Color3.fromRGB(0,120,80) or Color3.fromRGB(35,35,48)
+    if on then
+        Fly.Target = nil
+        Fly.Start()
+        setStatus("Ручной fly | авто на паузе")
+    else
+        Fly.Stop()
+        if CFG.enabled then
+            task.defer(function()
+                if CFG.enabled and not manualFly then Fly.Start() end
+            end)
+            setStatus("Авто возобновлён")
+        else
+            setStatus("idle")
+        end
+    end
+    notify("Ручной Fly: "..(on and "ON" or "OFF"))
+end
+addConn(flyBtn.MouseButton1Click:Connect(function() setManualFly(not manualFly) end))
 
 local master = Instance.new("TextButton")
-master.Size = UDim2.new(1, -28, 0, 42)
-master.Position = UDim2.new(0, 14, 1, -56)
-master.BackgroundColor3 = Color3.fromRGB(120, 30, 30)
-master.Text = "ВКЛЮЧИТЬ"
-master.TextColor3 = Color3.new(1, 1, 1)
-master.Font = Enum.Font.GothamBold
-master.TextSize = 14
-master.ZIndex = 51
-master.Parent = menu
-Instance.new("UICorner", master).CornerRadius = UDim.new(0, 10)
+master.Size = UDim2.new(1,-28,0,42); master.Position = UDim2.new(0,14,1,-56)
+master.BackgroundColor3 = Color3.fromRGB(120,30,30)
+master.Text = "ВКЛЮЧИТЬ"; master.TextColor3 = Color3.new(1,1,1)
+master.Font = Enum.Font.GothamBold; master.TextSize = 14
+master.ZIndex = 51; master.Parent = menu
+Instance.new("UICorner", master).CornerRadius = UDim.new(0,10)
 
-icon.MouseButton1Click:Connect(function()
-    menu.Visible = not menu.Visible
-end)
+addConn(icon.MouseButton1Click:Connect(function() menu.Visible = not menu.Visible end))
 
--- ================= ГЛАВНЫЙ ЦИКЛ =================
-local function setStatus(txt) status.Text = txt end
+-- ================= FARM =================
 local running = false
 
+local function waitFlight(target, maxTime)
+    local t0 = os.clock()
+    while os.clock() - t0 < maxTime do
+        if not CFG.enabled then return false end
+        local hrp = getHRP()
+        if not hrp or not target or not target.Parent then return false end
+        local tpos = targetPos(target)
+        if tpos and (tpos - hrp.Position).Magnitude < 7 then return true end
+        antiStuck(hrp, 0.05)
+        task.wait(0.05)
+    end
+    return false
+end
+
 local function farmLoop()
-    while true do
+    while CFG.enabled do
         task.wait(0.1)
-        if not CFG.enabled then running = false; break end
+        if manualFly then continue end
         local hrp = getHRP()
         if not hrp then task.wait(0.5); continue end
         if not Fly.Enabled then Fly.Start() end
 
         local base = findBase()
-        local basePos = base and base.Position or nil
+        local basePos = base and targetPos(base) or nil
         local targets = scanTargets(basePos, hrp.Position)
 
-        setStatus("Целей: "..tostring(#targets).." | Фаза: сбор")
+        setStatus(("Целей: %d | сбор"):format(#targets))
 
         local collected = 0
         for _, item in ipairs(targets) do
-            if not CFG.enabled or collected >= CFG.collectLimit then break end
+            if not CFG.enabled or manualFly then break end
+            if collected >= CFG.collectLimit then break end
             Fly.Target = item.part
-            local t0 = tick()
-            while tick() - t0 < 6 do
-                hrp = getHRP(); if not hrp then break end
-                if (item.part.Position - hrp.Position).Magnitude < 7 then break end
-                antiStuck(hrp)
-                task.wait(0.05)
-            end
+            waitFlight(item.part, 6)
             Fly.Target = nil
-            interact(item)
-            sleep(0.15, 0.35)
-            collected = collected + 1
+            if CFG.enabled and not manualFly then
+                local called, how = interact(item)
+                setStatus(("Целей: %d | %s→%s"):format(#targets, item.kind or "?", how or "?"))
+                sleep(0.15, 0.35)
+                collected = collected + 1
+            end
         end
 
-        if base then
-            setStatus("Целей: "..tostring(#targets).." | Фаза: база")
+        if base and CFG.enabled and not manualFly then
+            setStatus(("Целей: %d | база"):format(#targets))
             Fly.Target = base
-            local t0 = tick()
-            while tick() - t0 < 8 do
-                hrp = getHRP(); if not hrp then break end
-                if (base.Position - hrp.Position).Magnitude < 12 then break end
-                antiStuck(hrp)
-                task.wait(0.05)
-            end
+            waitFlight(base, 8)
             Fly.Target = nil
-            interact({part = base})
+            if CFG.enabled then interact({part = base}) end
             sleep(0.3, 0.6)
         end
-
         sleep(0.4, 0.9)
     end
+    running = false
 end
 
-master.MouseButton1Click:Connect(function()
+addConn(master.MouseButton1Click:Connect(function()
     CFG.enabled = not CFG.enabled
     master.Text = CFG.enabled and "ВЫКЛЮЧИТЬ" or "ВКЛЮЧИТЬ"
-    master.BackgroundColor3 = CFG.enabled and Color3.fromRGB(30,120,60) or Color3.fromRGB(120,30,30)
+    master.BackgroundColor3 = CFG.enabled
+        and Color3.fromRGB(30,120,60) or Color3.fromRGB(120,30,30)
     if CFG.enabled then
         if not running then running = true; task.spawn(farmLoop) end
         notify("Фарм запущен")
     else
-        Fly.Target = nil
-        setStatus("Целей: — | Фаза: idle")
+        Fly.Stop()
+        _lastScan, _scanCache, _cacheRange = 0, {}, -1
+        _baseCache, _baseTime = nil, 0
+        setStatus("idle")
         notify("Фарм остановлен")
     end
-end)
+end))
 
--- F — ручной fly
-local manualFly = false
-UIS.InputBegan:Connect(function(i, gp)
+addConn(UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
-    if i.KeyCode == Enum.KeyCode.F then
-        manualFly = not manualFly
-        if manualFly then Fly.Start() else Fly.Stop() end
-        notify("Fly: "..(manualFly and "ON" or "OFF"))
-    end
-end)
+    if i.KeyCode == Enum.KeyCode.F then setManualFly(not manualFly) end
+end))
 
-notify("UI готов. Тапни NFT — меню. F — ручной fly")
+-- ================= CLEANUP =================
+_G.SNFT_CLEANUP = function()
+    CFG.enabled = false
+    pcall(function() Fly.Stop() end)
+    if _vpConn then pcall(function() _vpConn:Disconnect() end); _vpConn = nil end
+    for _, c in ipairs(_conns) do pcall(function() c:Disconnect() end) end
+    _conns = {}
+    for k in pairs(_drag) do _drag[k] = nil end
+    _scanCache = {}
+    _baseCache, _baseTime = nil, 0
+    pcall(function() if gui then gui:Destroy() end end)
+    _G.SNFT = nil
+    _G.SNFT_CLEANUP = nil
+end
+
+notify("UI готов v4. Тапни NFT — меню. F — ручной fly")
