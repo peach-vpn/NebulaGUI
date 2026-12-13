@@ -1,0 +1,389 @@
+-- file: steal_nft_final.lua
+-- executors: Delta, Xeno -- автономный fly-фарм дорогих NFT
+-- логика: сканирует Workspace -> оценивает NFT по зоне/атрибутам ->
+-- летит к лучшей -> собирает (ProximityPrompt/E) -> сдаёт на базе -> повтор
+
+local Players = game:GetService("Players")
+local UIS     = game:GetService("UserInputService")
+local RS      = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+local LP = Players.LocalPlayer
+local GENV = getgenv()
+
+-- ================= КОНФИГ =================
+local CFG = {
+    enabled      = false,   -- автофарм
+    flySpeed     = 42,      -- стадов/сек (выше 60 = палево)
+    flyHeight    = 10,      -- подъём над целью
+    maxRange     = 2200,    -- радиус поиска NFT
+    collectLimit = 8,       -- собрать N NFT, потом на базу
+    jitter       = true,    -- рандомные паузы/дрожание
+    notify       = true,
+}
+GENV.SNFT = CFG
+
+-- ================= УТИЛИТЫ =================
+local function notify(t)
+    if not CFG.notify then return end
+    pcall(function()
+        StarterGui:SetCore("SendNotification",
+            {Title="Steal NFT", Text=t, Duration=2})
+    end)
+end
+
+local function rnd(a,b) return a + math.random()*(b-a) end
+local function sleep(a,b) task.wait(CFG.jitter and rnd(a,b) or a) end
+
+local function getChar()
+    return LP.Character or LP.CharacterAdded:Wait()
+end
+local function getHRP()
+    local c = getChar()
+    return c:FindFirstChild("HumanoidRootPart"), c:FindFirstChildOfClass("Humanoid")
+end
+
+-- ================= FLY =================
+local flyConn
+local function startFly()
+    if flyConn then return end
+    local hrp, hum = getHRP()
+    if not hrp or not hum then return end
+    hum.PlatformStand = true
+    flyConn = RS.RenderStepped:Connect(function(dt)
+        local hrp = getHRP()
+        if not hrp then return end
+        local move = Vector3.zero
+        local cam = workspace.CurrentCamera.CFrame
+        if UIS:IsKeyDown(Enum.KeyCode.W) then move += cam.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then move -= cam.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then move -= cam.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then move += cam.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.new(0,1,0) end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.new(0,1,0) end
+        if move.Magnitude > 0 then move = move.Unit end
+        hrp.CFrame = hrp.CFrame + move * CFG.flySpeed * dt
+    end)
+end
+local function stopFly()
+    if flyConn then flyConn:Disconnect(); flyConn = nil end
+    local _, hum = getHRP()
+    if hum then hum.PlatformStand = false end
+end
+
+-- автополёт к точке
+local flyGoal
+local autoFly = RS.RenderStepped:Connect(function(dt)
+    if not CFG.enabled or not flyGoal then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    local goal = flyGoal.Position + Vector3.new(0, CFG.flyHeight, 0)
+    local d = goal - hrp.Position
+    if d.Magnitude < 3 then return end
+    hrp.CFrame = hrp.CFrame + d.Unit * math.min(CFG.flySpeed * dt, d.Magnitude)
+end)
+
+-- ================= ВЗАИМОДЕЙСТВИЕ =================
+-- приоритет: ProximityPrompt -> E
+local function interact(target)
+    -- ищем ProximityPrompt внутри target
+    local prompt = target:FindFirstChildOfClass("ProximityPrompt")
+    if not prompt then
+        prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+    end
+    if prompt then
+        pcall(function() prompt:InputHoldBegin() end)
+        task.wait(0.2)
+        pcall(function() prompt:InputHoldEnd() end)
+        return true
+    end
+    -- фолбэк: клавиша E
+    pcall(function()
+        local vim = game:GetService("VirtualInputManager")
+        vim:SendKeyEvent(true,"E",false,game); task.wait(0.06)
+        vim:SendKeyEvent(false,"E",false,game)
+    end)
+    return false
+end
+
+-- ================= ПОИСК =================
+local function findBase()
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("BasePart") and v.Name:lower():find("base") then return v end
+    end
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("SpawnLocation") then return v end
+    end
+end
+
+local function isNFT(v)
+    if not v:IsA("BasePart") then return false end
+    local n = v.Name:lower()
+    local pn = (v.Parent and v.Parent.Name or ""):lower()
+    return n:find("nft") or pn:find("nft") or pn:find("loot") or pn:find("collect")
+end
+
+-- оценка «дорогости»
+local function scoreNFT(part, basePos)
+    local s = 0
+    -- атрибуты
+    for _, k in ipairs({"Rarity","Tier","Price","Value","Worth","Level","Rank"}) do
+        local v = part:GetAttribute(k) or (part.Parent and part.Parent:GetAttribute(k))
+        if type(v)=="number" then s = s + v*10
+        elseif type(v)=="string" then s = s + #v end
+    end
+    -- расстояние от базы (дальше = дороже)
+    if basePos then s = s + (part.Position - basePos).Magnitude / 40 end
+    -- номер зоны в имени родителя
+    local pn = (part.Parent and part.Parent.Name or ""):lower()
+    local zn = pn:match("zone(%d+)") or pn:match("area(%d+)")
+              or pn:match("lvl(%d+)") or pn:match("tier(%d+)")
+    if zn then s = s + tonumber(zn)*8 end
+    return s
+end
+
+local function listNFTs(basePos, hrpPos)
+    local out = {}
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if isNFT(v) then
+            local d = basePos and (v.Position - basePos).Magnitude or 0
+            if d <= CFG.maxRange then
+                table.insert(out, {
+                    part  = v,
+                    score = scoreNFT(v, basePos),
+                    dist  = (v.Position - hrpPos).Magnitude,
+                })
+            end
+        end
+    end
+    -- сначала дорогие; при равенстве — ближайшие
+    table.sort(out, function(a,b)
+        if math.abs(a.score-b.score) < 0.5 then return a.dist < b.dist end
+        return a.score > b.score
+    end)
+    return out
+end
+
+-- ================= АНТИ-ЗАСТРЕВАНИЕ =================
+local lastPos, stuckT = nil, 0
+local function antiStuck(hrp)
+    if lastPos and (hrp.Position - lastPos).Magnitude < 0.8 then
+        stuckT = stuckT + 0.1
+        if stuckT > 2.5 then
+            hrp.CFrame = hrp.CFrame + hrp.CFrame.RightVector * 6
+            stuckT = 0
+        end
+    else stuckT = 0 end
+    lastPos = hrp.Position
+end
+
+-- ================= ГЛАВНЫЙ ЦИКЛ =================
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if not CFG.enabled then continue end
+        local hrp, hum = getHRP()
+        if not hrp or not hum then continue end
+        if not flyConn then startFly() end
+
+        local base = findBase()
+        local basePos = base and base.Position or nil
+        local nfts = listNFTs(basePos, hrp.Position)
+
+        local collected = 0
+        -- фаза 1: собираем до лимита
+        for _, item in ipairs(nfts) do
+            if not CFG.enabled or collected >= CFG.collectLimit then break end
+            flyGoal = item.part
+            -- ждём подлёта
+            local t0 = tick()
+            while tick() - t0 < 8 do
+                hrp = getHRP(); if not hrp then break end
+                if (item.part.Position - hrp.Position).Magnitude < 7 then break end
+                antiStuck(hrp)
+                task.wait(0.05)
+            end
+            flyGoal = nil
+            interact(item.part)
+            sleep(0.15, 0.45)
+            collected = collected + 1
+            -- если NFT исчез — ок
+        end
+
+        -- фаза 2: на базу сдавать
+        if base then
+            flyGoal = base
+            local t0 = tick()
+            while tick() - t0 < 10 do
+                hrp = getHRP(); if not hrp then break end
+                if (base.Position - hrp.Position).Magnitude < 12 then break end
+                antiStuck(hrp)
+                task.wait(0.05)
+            end
+            flyGoal = nil
+            interact(base)
+            sleep(0.3, 0.6)
+        end
+
+        sleep(0.4, 0.9) -- пауза между циклами
+    end
+end)
+
+-- ================= UI =================
+local gui = Instance.new("ScreenGui")
+gui.Name = "SNFT_FINAL"; gui.ResetOnSpawn = false
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+-- иконка
+local icon = Instance.new("TextButton")
+icon.Size = UDim2.new(0,50,0,50)
+icon.Position = UDim2.new(0,20,0.5,-25)
+icon.BackgroundColor3 = Color3.fromRGB(28,28,38)
+icon.Text = "💎"; icon.TextSize = 24
+icon.TextColor3 = Color3.new(1,1,1)
+icon.BorderSizePixel = 0; icon.AutoButtonColor = false
+icon.Parent = gui
+Instance.new("UICorner",icon).CornerRadius = UDim.new(0,14)
+local istroke = Instance.new("UIStroke",icon)
+istroke.Color = Color3.fromRGB(0,180,255); istroke.Thickness = 1.5
+
+-- меню
+local menu = Instance.new("Frame")
+menu.Size = UDim2.new(0,270,0,330)
+menu.Position = UDim2.new(0,85,0.5,-165)
+menu.BackgroundColor3 = Color3.fromRGB(18,18,26)
+menu.BorderSizePixel = 0; menu.Visible = false
+menu.Parent = gui
+Instance.new("UICorner",menu).CornerRadius = UDim.new(0,14)
+local mst = Instance.new("UIStroke",menu)
+mst.Color = Color3.fromRGB(0,180,255); mst.Thickness = 1.5
+
+-- заголовок + перетаскивание
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1,-40,0,34); title.Position = UDim2.new(0,14,0,8)
+title.BackgroundTransparency = 1; title.Text = "NFT FARM · SMART FLY"
+title.TextColor3 = Color3.fromRGB(0,200,255)
+title.Font = Enum.Font.GothamBold; title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = menu
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.new(0,26,0,26); close.Position = UDim2.new(1,-34,0,10)
+close.BackgroundColor3 = Color3.fromRGB(60,30,30); close.Text = "×"
+close.TextColor3 = Color3.new(1,1,1); close.Font = Enum.Font.GothamBold
+close.TextSize = 16; close.Parent = menu
+Instance.new("UICorner",close).CornerRadius = UDim.new(0,8)
+close.MouseButton1Click:Connect(function() menu.Visible = false end)
+
+local drag, dStart, sPos
+title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        drag = true; dStart = i.Position; sPos = menu.Position
+    end
+end)
+UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        drag = false
+    end
+end)
+UIS.InputChanged:Connect(function(i)
+    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - dStart
+        menu.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+    end
+end)
+
+-- слайдер
+local function slider(y, label, min, max, init, cb)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1,-28,0,16); l.Position = UDim2.new(0,14,0,y)
+    l.BackgroundTransparency = 1; l.Text = label..": "..init
+    l.TextColor3 = Color3.fromRGB(200,200,200)
+    l.Font = Enum.Font.Gotham; l.TextSize = 12
+    l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = menu
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1,-28,0,6); bg.Position = UDim2.new(0,14,0,y+18)
+    bg.BackgroundColor3 = Color3.fromRGB(45,45,60); bg.Parent = menu
+    Instance.new("UICorner",bg).CornerRadius = UDim.new(0,3)
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((init-min)/(max-min),0,1,0)
+    fill.BackgroundColor3 = Color3.fromRGB(0,170,255); fill.Parent = bg
+    Instance.new("UICorner",fill).CornerRadius = UDim.new(0,3)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0,14,0,14); btn.Position = UDim2.new((init-min)/(max-min),-7,0,-4)
+    btn.BackgroundColor3 = Color3.new(1,1,1); btn.Text = ""; btn.Parent = bg
+    Instance.new("UICorner",btn).CornerRadius = UDim.new(1,0)
+    local d = false
+    btn.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then d = true end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then d = false end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if d and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local r = math.clamp((i.Position.X - bg.AbsolutePosition.X) / bg.AbsoluteSize.X, 0, 1)
+            fill.Size = UDim2.new(r,0,1,0); btn.Position = UDim2.new(r,-7,0,-4)
+            local v = math.floor(min + r*(max-min))
+            l.Text = label..": "..v; cb(v)
+        end
+    end)
+end
+
+slider(52,  "Скорость полёта", 10, 100, CFG.flySpeed,     function(v) CFG.flySpeed = v end)
+slider(94,  "Высота",          2,  40,  CFG.flyHeight,    function(v) CFG.flyHeight = v end)
+slider(136, "Дальность",       500,5000,CFG.maxRange,     function(v) CFG.maxRange = v end)
+slider(178, "Собрать до базы", 1,  20,  CFG.collectLimit, function(v) CFG.collectLimit = v end)
+
+-- тумблер джиттера
+local jit = Instance.new("TextButton")
+jit.Size = UDim2.new(1,-28,0,32); jit.Position = UDim2.new(0,14,0,222)
+jit.BackgroundColor3 = CFG.jitter and Color3.fromRGB(0,120,80) or Color3.fromRGB(35,35,48)
+jit.Text = "  Джиттер траектории"; jit.TextColor3 = Color3.fromRGB(220,220,220)
+jit.Font = Enum.Font.Gotham; jit.TextSize = 12
+jit.TextXAlignment = Enum.TextXAlignment.Left; jit.AutoButtonColor = false
+jit.Parent = menu
+Instance.new("UICorner",jit).CornerRadius = UDim.new(0,8)
+jit.MouseButton1Click:Connect(function()
+    CFG.jitter = not CFG.jitter
+    jit.BackgroundColor3 = CFG.jitter and Color3.fromRGB(0,120,80) or Color3.fromRGB(35,35,48)
+end)
+
+-- мастер-кнопка
+local master = Instance.new("TextButton")
+master.Size = UDim2.new(1,-28,0,42); master.Position = UDim2.new(0,14,1,-56)
+master.BackgroundColor3 = Color3.fromRGB(120,30,30)
+master.Text = "ВКЛЮЧИТЬ"; master.TextColor3 = Color3.new(1,1,1)
+master.Font = Enum.Font.GothamBold; master.TextSize = 14
+master.Parent = menu
+Instance.new("UICorner",master).CornerRadius = UDim.new(0,10)
+master.MouseButton1Click:Connect(function()
+    CFG.enabled = not CFG.enabled
+    master.Text = CFG.enabled and "ВЫКЛЮЧИТЬ" or "ВКЛЮЧИТЬ"
+    master.BackgroundColor3 = CFG.enabled and Color3.fromRGB(30,120,60) or Color3.fromRGB(120,30,30)
+    if CFG.enabled then startFly() else stopFly(); flyGoal = nil end
+    notify(CFG.enabled and "Фарм запущен" or "Фарм остановлен")
+end)
+
+-- иконка открывает/закрывает
+icon.MouseButton1Click:Connect(function() menu.Visible = not menu.Visible end)
+
+-- F — ручной fly (без автофарма)
+local manualFly = false
+UIS.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.F then
+        manualFly = not manualFly
+        if manualFly then startFly() else stopFly() end
+        notify("Fly: "..(manualFly and "ON" or "OFF"))
+    end
+end)
+
+-- чистим при выходе
+LP.CharacterAdded:Connect(function()
+    stopFly()
+    task.wait(1)
+    if CFG.enabled then startFly() end
+end)
+
+notify("Финальный фарм загружен. F — ручной fly")
+print("[SNFT_FINAL] loaded. Delta / Xeno OK.")
