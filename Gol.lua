@@ -597,7 +597,7 @@ local function restoreAutoRotate()
     if not autoRotateManaged then return end
     autoRotateManaged = false
     local rig = getLocalRig()
-    if rig and rig.hum and origAutoRotate ~= nil then rig.hum.AutoRotate = origAutoRotate end[span_0](start_span)[span_0](end_span)[span_1](start_span)[span_1](end_span)
+    if rig and rig.hum and origAutoRotate ~= nil then rig.hum.AutoRotate = origAutoRotate end
     origAutoRotate = nil
 end
 
@@ -696,9 +696,9 @@ local function aimApply(dt)
 
         local rig = getLocalRig()
         if S.RotateCharacter and rig and rig.hrp and rig.hum and rig.hum.Health > 0 then
-            if origAutoRotate == nil then origAutoRotate = rig.hum.AutoRotate end[span_2](start_span)[span_2](end_span)[span_3](start_span)[span_3](end_span)
+            if origAutoRotate == nil then origAutoRotate = rig.hum.AutoRotate end
             autoRotateManaged = true
-            if rig.hum.AutoRotate then rig.hum.AutoRotate = false end[span_4](start_span)[span_4](end_span)[span_5](start_span)[span_5](end_span)
+            if rig.hum.AutoRotate then rig.hum.AutoRotate = false end
             local look = Vector3.new(aimPos.X, rig.hrp.Position.Y, aimPos.Z)
             if (look - rig.hrp.Position).Magnitude > 1e-4 then
                 local a = math.clamp(1 - math.exp(-(S.CharSmooth * 16) * dt), 0, 1)
