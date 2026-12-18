@@ -15,7 +15,7 @@ local HttpService  = game:GetService("HttpService")
 local LP = Players.LocalPlayer
 if not LP then return end
 local Camera = workspace.CurrentCamera
-local isPC   = UIS.KeyboardEnabled or (not UIS.TouchEnabled)
+local isPC   = UIS.KeyboardEnabled
 local active, cleaned = true, false
 
 local function runCb(fn, ...)
@@ -29,7 +29,7 @@ local Friends, FRIENDS_FILE = {}, "AD_Friends.txt"
 local StorageBackend, fsService = nil, nil
 
 do
-    if writefile and readfile and isfile then
+    if type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function" then
         StorageBackend = "file"
     else
         local ok, svc = pcall(function() return game:GetService("FileSystem") end)
@@ -40,7 +40,8 @@ end
 local function readStore(path)
     if not StorageBackend then return nil end
     if StorageBackend == "file" then
-        if not isfile(path) then return nil end
+        local existsOk, exists = pcall(isfile, path)
+        if not existsOk or not exists then return nil end
         local ok, d = pcall(readfile, path)
         return ok and type(d) == "string" and d or nil
     end
@@ -54,29 +55,46 @@ local function writeStore(path, data)
     else pcall(function() fsService.write(path, data) end) end
 end
 
-local function normName(n) return n and string.lower(string.gsub(n, "%s+", "")) or nil end
+local function normName(n)
+    if type(n) ~= "string" then return nil end
+    return string.lower((string.gsub(n, "%s+", "")))
+end
+
 do
     local data = readStore(FRIENDS_FILE)
     if data and #data > 0 then
         for name in string.gmatch(data, "[^\r\n]+") do
-            if #name > 0 then Friends[name] = true end
+            local clean = string.gsub(name, "^%s*(.-)%s*$", "%1")
+            local key = normName(clean)
+            if key and #key > 0 then Friends[key] = clean end
         end
     end
 end
 
 local function saveFriends()
     local list = {}
-    for name in pairs(Friends) do list[#list + 1] = name end
+    for _, displayName in pairs(Friends) do
+        if type(displayName) == "string" and #displayName > 0 then
+            list[#list + 1] = displayName
+        end
+    end
+    table.sort(list, function(a, b) return string.lower(a) < string.lower(b) end)
     writeStore(FRIENDS_FILE, table.concat(list, "\n"))
 end
 
 local function isFriend(plr)
-    return plr ~= nil and (Friends[plr.Name] == true or Friends[normName(plr.Name)] == true)
+    local key = plr and normName(plr.Name)
+    return key ~= nil and Friends[key] ~= nil
 end
 
 --// ---------------- LIFECYCLE ----------------
-local conns, tasks = {}, {}
+local conns, tasks, pageConns = {}, {}, {}
 local function bind(c) conns[#conns + 1] = c; return c end
+local function bindPage(c) pageConns[#pageConns + 1] = c; return c end
+local function clearPageConns()
+    for _, c in ipairs(pageConns) do pcall(function() c:Disconnect() end) end
+    table.clear(pageConns)
+end
 local function bindTask(t) tasks[#tasks + 1] = t; return t end
 bind(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() Camera = workspace.CurrentCamera end))
 
@@ -174,7 +192,9 @@ local S = {
 
 local Modes = {
     Standard = {
-        Aim=false, HoldToAim=false, FlickRelease=false, AutoShoot=false, InstantSnap=false,
+        Aim=false, AimRange=550, AimFOV=80, AimSmooth=1.0, CharSmooth=0.35,
+        RotateCharacter=true, WallCheck=true, StickyTarget=true, Prediction=0.14,
+        HoldToAim=false, FlickRelease=false, AutoShoot=false, InstantSnap=false, SmartFOV=true, TargetPart="Head",
         ESP=true, Box=true, Highlight=false, Name=true, Health=true, Distance=true, Tracer=false,
         TeamColorESP=false, MaxFPSMode=true, MaxDistance=450,
         AntiAFK=false, FlyEnabled=false, SpeedBoost=false, JumpBoost=false, NoClip=false, BrightBoost=false,
@@ -394,10 +414,10 @@ local function Slider(txt, initial, minV, maxV, cb)
             dragging = true; knob.Size = UDim2.fromOffset(20,20); setX(inp.Position.X)
         end
     end)
-    bind(UIS.InputChanged:Connect(function(inp)
+    bindPage(UIS.InputChanged:Connect(function(inp)
         if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then setX(inp.Position.X) end
     end))
-    bind(UIS.InputEnded:Connect(function(inp)
+    bindPage(UIS.InputEnded:Connect(function(inp)
         if dragging and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then
             dragging = false; knob.Size = UDim2.fromOffset(16,16)
         end
@@ -435,7 +455,12 @@ Corner(FOVDot, UDim.new(1,0))
 
 local fovLockedState, effectiveFOV = false, S.AimFOV
 updateFOVVisual = function(isLocked, force)
-    local state = (isLocked ~= nil) and isLocked or fovLockedState
+    local state
+    if isLocked == nil then
+        state = fovLockedState
+    else
+        state = isLocked
+    end
     if not force and state == fovLockedState then return end
     fovLockedState = state
     local col = state and T.Accent2 or T.Accent
@@ -483,6 +508,7 @@ end
 --// ---------------- PLAYER, LOCAL RIG, SPECTATE & VISIBILITY ----------------
 local CharCache, CachedPlayers, VisCache = {}, {}, {}
 local SpectateTarget, onSpectateChanged = nil, nil
+local savedCameraType, savedCameraSubject, spectateCameraSaved = nil, nil, false
 local localRig = { char=nil, hrp=nil, hum=nil }
 
 local function refreshLocalRig(c)
@@ -501,15 +527,31 @@ end
 
 local function syncSpectateCam()
     if not Camera then return end
-    Camera.CameraType = Enum.CameraType.Custom
     if SpectateTarget and SpectateTarget.Parent then
+        if not spectateCameraSaved then
+            savedCameraType = Camera.CameraType
+            savedCameraSubject = Camera.CameraSubject
+            spectateCameraSaved = true
+        end
+        Camera.CameraType = Enum.CameraType.Custom
         local d = CharCache[SpectateTarget]
         local hum = (d and d.hum) or (SpectateTarget.Character and SpectateTarget.Character:FindFirstChildOfClass("Humanoid"))
         if hum and Camera.CameraSubject ~= hum then Camera.CameraSubject = hum end
-    else
-        SpectateTarget = nil
-        local rig = getLocalRig()
-        if rig and rig.hum and Camera.CameraSubject ~= rig.hum then Camera.CameraSubject = rig.hum end
+        return
+    end
+
+    SpectateTarget = nil
+    if spectateCameraSaved then
+        local restoreType = savedCameraType or Enum.CameraType.Custom
+        local restoreSubject = savedCameraSubject
+        Camera.CameraType = restoreType
+        if restoreSubject and restoreSubject.Parent then
+            Camera.CameraSubject = restoreSubject
+        else
+            local rig = getLocalRig()
+            if rig and rig.hum then Camera.CameraSubject = rig.hum end
+        end
+        savedCameraType, savedCameraSubject, spectateCameraSaved = nil, nil, false
     end
 end
 local function stopSpectate() SpectateTarget = nil; syncSpectateCam(); if onSpectateChanged then onSpectateChanged() end end
@@ -519,7 +561,9 @@ local function setSpectate(plr)
 end
 
 local function populateChar(plr, c)
-    if not c or not c.Parent or not c:IsDescendantOf(workspace) then CharCache[plr] = nil return nil end
+    local previous = CharCache[plr]
+    if previous and previous.char ~= c then VisCache[plr] = nil end
+    if not c or not c.Parent or not c:IsDescendantOf(workspace) then CharCache[plr] = nil; VisCache[plr] = nil; return nil end
     local root = c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("Torso") or c:FindFirstChild("UpperTorso")
     local head = c:FindFirstChild("Head")
     local torso = c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso") or head
@@ -537,7 +581,9 @@ local function registerPlayer(plr)
         populateChar(plr, c)
         task.delay(0.25, function() if active and plr.Parent and plr.Character == c then populateChar(plr, c) end end)
     end))
-    bind(plr.CharacterRemoving:Connect(function() CharCache[plr] = nil end))
+    bind(plr.CharacterRemoving:Connect(function()
+        CharCache[plr], VisCache[plr] = nil, nil
+    end))
 end
 for _, p in ipairs(Players:GetPlayers()) do registerPlayer(p) end
 bind(Players.PlayerAdded:Connect(registerPlayer))
@@ -549,9 +595,11 @@ bind(Players.PlayerRemoving:Connect(function(p)
 end))
 
 local function getCharData(plr)
+    if not plr or not plr.Parent then return nil end
     local d = CharCache[plr]
-    if not d or not d.char or not d.char.Parent then
-        return plr and plr.Character and plr.Character.Parent and populateChar(plr, plr.Character) or nil
+    if not d or not d.char or not d.char.Parent or d.char ~= plr.Character then
+        VisCache[plr] = nil
+        return plr.Character and plr.Character.Parent and populateChar(plr, plr.Character) or nil
     end
     if (not d.root or not d.hum or not d.head) and (os.clock() - (d._t or 0)) >= 0.35 then
         return populateChar(plr, d.char)
@@ -561,7 +609,9 @@ end
 local function isTargetable(plr, d)
     if not plr or plr == LP or not plr.Parent then return false end
     local data = d or getCharData(plr)
-    return data ~= nil and data.hum ~= nil and data.hum.Health > 0
+    return data ~= nil
+        and data.char ~= nil and data.char == plr.Character and data.char.Parent ~= nil
+        and data.hum ~= nil and data.hum.Parent ~= nil and data.hum.Health > 0
 end
 local function isEnemy(plr)
     if not plr or plr == LP or isFriend(plr) then return false end
@@ -579,12 +629,12 @@ local function isVisible(plr, char, part)
     if not S.WallCheck then return true end
     if not char or not Camera or not part then return false end
     local now, c = os.clock(), VisCache[plr]
-    if c and (now - c.t) < 0.14 then return c.v end
+    if c and c.char == char and c.part == part and (now - c.t) < 0.12 then return c.v end
     filterList[1] = Camera; rayParams.FilterDescendantsInstances = filterList
     local camPos = Camera.CFrame.Position
     local hit = workspace:Raycast(camPos, part.Position - camPos, rayParams)
     local v = (not hit) or hit.Instance:IsDescendantOf(char)
-    VisCache[plr] = { t=now, v=v }; return v
+    VisCache[plr] = { t=now, v=v, char=char, part=part }; return v
 end
 
 --// ---------------- AIM, BODY ROTATE & SMART FOV ----------------
@@ -611,7 +661,13 @@ local function shootCenter()
     local vp = Camera.ViewportSize
     local pos = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
     task.spawn(function()
-        pcall(function() VirtualUser:Button1Down(pos); task.wait(0.01); VirtualUser:Button1Up(pos) end)
+        local pressed = false
+        local ok = pcall(function()
+            VirtualUser:Button1Down(pos)
+            pressed = true
+            task.wait(0.01)
+        end)
+        if pressed then pcall(function() VirtualUser:Button1Up(pos) end) end
         isShooting = false
     end)
 end
@@ -644,8 +700,19 @@ local function validTarget(plr)
     if not plr or not isEnemy(plr) or not Camera then return false end
     local d = getCharData(plr); local part = isTargetable(plr, d) and getAimPart(d)
     if not part then return false end
+
     local off = part.Position - Camera.CFrame.Position
-    return off:Dot(off) <= (S.AimRange * S.AimRange) and isVisible(plr, d.char, part)
+    if off:Dot(off) > (S.AimRange * S.AimRange) then return false end
+    if not isVisible(plr, d.char, part) then return false end
+
+    if not S.StickyTarget then
+        local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+        if not onScreen or screenPos.Z <= 0 then return false end
+        local viewport = Camera.ViewportSize
+        local dx, dy = screenPos.X - viewport.X * 0.5, screenPos.Y - viewport.Y * 0.5
+        if dx * dx + dy * dy > effectiveFOV * effectiveFOV then return false end
+    end
+    return true
 end
 local function updateFlick()
     if not S.FlickRelease or not Camera then return end
@@ -662,6 +729,7 @@ local function aimApply(dt)
     if FOV.Visible ~= en then FOV.Visible = en end
     if not (en and Camera) then
         LockedTarget, lastCamDir = nil, nil
+        flickCount, unlockUntil = 0, 0
         restoreAutoRotate(); UpdateFOV(S.AimFOV); updateFOVVisual(false, false)
         return
     end
@@ -781,28 +849,34 @@ bind(LP.Idled:Connect(function()
     pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.zero) end)
 end))
 
-local origLighting = {
-    Brightness=Lighting.Brightness, Ambient=Lighting.Ambient, OutdoorAmbient=Lighting.OutdoorAmbient,
-    ClockTime=Lighting.ClockTime, FogEnd=Lighting.FogEnd,
-}
-local lightingGuard = false
+local LIGHTING_FIELDS = { "Brightness", "Ambient", "OutdoorAmbient", "ClockTime", "FogEnd" }
+local lightingRestore, lightingGuard = nil, false
+local function captureLighting()
+    local snapshot = {}
+    for _, property in ipairs(LIGHTING_FIELDS) do snapshot[property] = Lighting[property] end
+    return snapshot
+end
 local function applyLighting()
     if lightingGuard then return end
     lightingGuard = true
     if S.BrightBoost then
+        if not lightingRestore then lightingRestore = captureLighting() end
         local a = S.LevelValue / 255; local c = Color3.new(a, a, a)
         if Lighting.Brightness ~= S.BrightValue then Lighting.Brightness = S.BrightValue end
         if Lighting.Ambient ~= c then Lighting.Ambient = c end
         if Lighting.OutdoorAmbient ~= c then Lighting.OutdoorAmbient = c end
         if Lighting.ClockTime ~= 14 then Lighting.ClockTime = 14 end
         if Lighting.FogEnd < 10000 then Lighting.FogEnd = 100000 end
-    else
-        for k, v in pairs(origLighting) do if Lighting[k] ~= v then Lighting[k] = v end end
+    elseif lightingRestore then
+        for k, v in pairs(lightingRestore) do
+            if Lighting[k] ~= v then Lighting[k] = v end
+        end
+        lightingRestore = nil
     end
     lightingGuard = false
 end
 bind(Lighting.Changed:Connect(function(prop)
-    if active and S.BrightBoost and not lightingGuard and origLighting[prop] ~= nil then applyLighting() end
+    if active and S.BrightBoost and not lightingGuard and lightingRestore and lightingRestore[prop] ~= nil then applyLighting() end
 end))
 bindTask(task.spawn(function()
     while active and GUI.Parent do
@@ -816,9 +890,19 @@ local noclipCache, noclipApplied = {}, false
 local origWS, origJP, origUJP = nil, nil, nil
 local speedApplied, jumpApplied = false, false
 
-local function capSpeed(h) if h and origWS == nil and h.WalkSpeed > 0 and math.abs(h.WalkSpeed - S.SpeedValue) > 0.05 then origWS = h.WalkSpeed end end
-local function capJump(h) if h then if origJP == nil and math.abs(h.JumpPower - S.JumpValue) > 0.05 then origJP = h.JumpPower end; if origUJP == nil then origUJP = h.UseJumpPower end end end
-local function clearSpeed(h) if h and speedApplied then h.WalkSpeed = origWS or 16 end; speedApplied = false end
+local function capSpeed(h)
+    if h and origWS == nil then origWS = h.WalkSpeed end
+end
+local function capJump(h)
+    if h then
+        if origJP == nil then origJP = h.JumpPower end
+        if origUJP == nil then origUJP = h.UseJumpPower end
+    end
+end
+local function clearSpeed(h)
+    if h and speedApplied then h.WalkSpeed = (origWS ~= nil) and origWS or 16 end
+    speedApplied = false
+end
 local function clearJump(h)
     if h and jumpApplied then
         if origUJP ~= nil then h.UseJumpPower = origUJP end
@@ -836,12 +920,17 @@ local function applyNoClipStep(char)
     end
 end
 local function restoreNoClip(char)
+    local remaining = {}
     for part, wasCollide in pairs(noclipCache) do
-        if part and part.Parent and (not char or part:IsDescendantOf(char)) then
-            part.CanCollide = wasCollide
+        if part and part.Parent then
+            if not char or part:IsDescendantOf(char) then
+                pcall(function() part.CanCollide = wasCollide end)
+            else
+                remaining[part] = wasCollide
+            end
         end
     end
-    table.clear(noclipCache)
+    noclipCache = remaining
 end
 
 bind(LP.CharacterRemoving:Connect(function()
@@ -856,8 +945,11 @@ local espCleared = false
 
 local function syncRuntimeState()
     if not S.Aim then
-        LockedTarget = nil
+        LockedTarget, HoldActive, lastCamDir = nil, false, nil
+        flickCount, unlockUntil = 0, 0
         restoreAutoRotate()
+    elseif not S.FlickRelease then
+        lastCamDir, flickCount, unlockUntil = nil, 0, 0
     end
     UpdateFOV(S.AimFOV)
     updateFOVVisual(LockedTarget ~= nil and S.Aim, true)
@@ -927,18 +1019,34 @@ local function importConfigJSON(raw)
             end
         end
     end
-    if changed == 0 then return false end
+    local appliedAny = changed > 0
 
     if isPC and type(decoded.b) == "table" then
         for feat in pairs(BindableMap) do Keybinds[feat] = nil end
-        for feat, kcName in pairs(decoded.b) do
-            if BindableMap[feat] and type(kcName) == "string" then
+        local featNames = {}
+        for feat in pairs(BindableMap) do featNames[#featNames + 1] = feat end
+        table.sort(featNames)
+        local usedKeys = {}
+        for _, feat in ipairs(featNames) do
+            local kcName = decoded.b[feat]
+            if type(kcName) == "string" then
                 local okKc, kc = pcall(function() return Enum.KeyCode[kcName] end)
-                if okKc and typeof(kc) == "EnumItem" then Keybinds[feat] = kc.Name end
+                if okKc and typeof(kc) == "EnumItem"
+                    and kc ~= Enum.KeyCode.Unknown
+                    and kc ~= Enum.KeyCode.Escape
+                    and kc ~= Enum.KeyCode.Delete
+                    and kc ~= Enum.KeyCode.Backspace
+                    and kc ~= Enum.KeyCode.RightShift
+                    and not usedKeys[kc.Name] then
+                    Keybinds[feat] = kc.Name
+                    usedKeys[kc.Name] = true
+                end
             end
         end
+        appliedAny = true
     end
 
+    if not appliedAny then return false end
     syncRuntimeState()
     return true
 end
@@ -949,7 +1057,10 @@ local function setFeatureState(featKey, newState)
     S[featKey] = newState
     local rig = getLocalRig()
     local h = rig and rig.hum
-    if featKey == "Aim" and not newState then LockedTarget = nil; restoreAutoRotate(); UpdateFOV(S.AimFOV); updateFOVVisual(false, false)
+    if featKey == "Aim" and not newState then
+        LockedTarget, HoldActive, lastCamDir = nil, false, nil
+        flickCount, unlockUntil = 0, 0
+        restoreAutoRotate(); UpdateFOV(S.AimFOV); updateFOVVisual(false, false)
     elseif featKey == "FlyEnabled" then if newState then startFly() else stopFly() end
     elseif featKey == "SpeedBoost" then if newState then capSpeed(h) else clearSpeed(h) end
     elseif featKey == "JumpBoost" then if newState then capJump(h) else clearJump(h) end
@@ -961,12 +1072,28 @@ local MainPage, AimPage, ESPPage, VisualsPage, FlyPage, MiscPage, FriendPage, Bi
 local friendQuery, cfgStatusText = "", ""
 local uiHidden = false
 
+local function setUIHidden(hidden)
+    uiHidden = hidden
+    AD.Visible = true
+    if hidden then
+        AD.Size = UDim2.fromOffset(24,24)
+        AD.Position = UDim2.new(0,15,0.5,-12)
+        AD.BackgroundTransparency = 0.55
+        AD.TextTransparency = 1
+        Main.Visible = false
+        HoldActive = false
+    else
+        AD.Size = UDim2.fromOffset(52,52)
+        AD.Position = UDim2.new(0,15,0.5,-26)
+        AD.BackgroundTransparency = 0
+        AD.TextTransparency = 0
+    end
+end
 local function toggleHideAllUI()
-    uiHidden = not uiHidden; AD.Visible = not uiHidden
-    if uiHidden then Main.Visible = false; HoldActive = false end
+    setUIHidden(not uiHidden)
 end
 local function toggleMainMenu()
-    if uiHidden then uiHidden = false; AD.Visible = true end
+    if uiHidden then setUIHidden(false) end
     if Main.Visible then
         listeningFeature = nil; Main.Visible, MainScale.Scale = false, 1; HoldActive = false
     else
@@ -981,7 +1108,7 @@ bind(UIS.InputBegan:Connect(function(inp, proc)
         if inp.KeyCode == Enum.KeyCode.Escape then listeningFeature = nil; if onBindChanged then onBindChanged() end; return
         elseif inp.KeyCode == Enum.KeyCode.Delete or inp.KeyCode == Enum.KeyCode.Backspace then
             Keybinds[listeningFeature] = nil; listeningFeature = nil; if onBindChanged then onBindChanged() end; return
-        elseif inp.KeyCode ~= Enum.KeyCode.Unknown then
+        elseif inp.KeyCode ~= Enum.KeyCode.Unknown and inp.KeyCode ~= Enum.KeyCode.RightShift then
             for otherFeat, boundKc in pairs(Keybinds) do
                 if otherFeat ~= listeningFeature and boundKc == inp.KeyCode.Name then Keybinds[otherFeat] = nil end
             end
@@ -1152,6 +1279,7 @@ end))
 --// ---------------- PAGES ----------------
 local function openPage(titleText, showBack)
     listeningFeature, onSpectateChanged, onBindChanged = nil, nil, nil
+    clearPageConns()
     Clear()
     Title.Text, Back.Visible = titleText, showBack
     Content.CanvasPosition = Vector2.zero
@@ -1205,20 +1333,21 @@ FriendPage = function()
             specBtn.MouseButton1Click:Connect(function() setSpectate(plr); rebuildFriendLists() end)
             local act = Create("TextButton", { Size=UDim2.fromOffset(34,22), Position=UDim2.new(1,-40,0.5,-11), BackgroundColor3=added and Color3.fromRGB(255,60,60) or T.Accent, Text=added and "−" or "+", TextColor3=Color3.fromRGB(255,255,255), TextSize=14, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row }); Corner(act, UDim.new(0,4))
             act.MouseButton1Click:Connect(function()
-                if isFriend(plr) then Friends[plr.Name] = nil; Friends[normName(plr.Name)] = nil else Friends[plr.Name] = true end
+                local key = normName(plr.Name)
+                if Friends[key] ~= nil then Friends[key] = nil else Friends[key] = plr.Name end
                 saveFriends(); rebuildFriendLists()
             end)
         end
         if #srvPlayers == 0 then Create("TextLabel", { Size=UDim2.new(1,0,0,18), BackgroundTransparency=1, Text="—", TextColor3=Color3.fromRGB(140,140,150), TextSize=11, Font=Enum.Font.Gotham, Parent=listContainer }) end
         local savHeader = Create("TextLabel", { Size=UDim2.new(1,0,0,20), BackgroundTransparency=1, Text=L("friends_list"), TextColor3=T.Accent2, TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left, Parent=listContainer }); reg(savHeader, "TextColor3", "Accent2")
         local anySaved = false
-        for name in pairs(Friends) do
+        for key, name in pairs(Friends) do
             if match(name) then
                 anySaved = true
                 local row = Create("Frame", { Size=UDim2.new(1,0,0,30), BackgroundColor3=T.Sec, Parent=listContainer }); Corner(row, UDim.new(0,6)); reg(row, "BackgroundColor3", "Sec")
                 local nl = Create("TextLabel", { Size=UDim2.new(1,-48,1,0), Position=UDim2.fromOffset(10,0), BackgroundTransparency=1, Text=name, TextColor3=T.Text, TextSize=12, Font=Enum.Font.GothamMedium, TextXAlignment=Enum.TextXAlignment.Left, Parent=row }); reg(nl, "TextColor3", "Text")
                 local rem = Create("TextButton", { Size=UDim2.fromOffset(34,22), Position=UDim2.new(1,-40,0.5,-11), BackgroundColor3=Color3.fromRGB(255,60,60), Text="×", TextColor3=Color3.fromRGB(255,255,255), TextSize=13, Font=Enum.Font.GothamBold, AutoButtonColor=false, Parent=row }); Corner(rem, UDim.new(0,4))
-                rem.MouseButton1Click:Connect(function() Friends[name] = nil; saveFriends(); rebuildFriendLists() end)
+                rem.MouseButton1Click:Connect(function() Friends[key] = nil; saveFriends(); rebuildFriendLists() end)
             end
         end
         if not anySaved then Create("TextLabel", { Size=UDim2.new(1,0,0,18), BackgroundTransparency=1, Text=L("friends_empty"), TextColor3=Color3.fromRGB(140,140,150), TextSize=11, Font=Enum.Font.Gotham, Parent=listContainer }) end
@@ -1228,9 +1357,23 @@ FriendPage = function()
     Button(L("friends_add"), function()
         local name = string.gsub(searchBox.Text or "", "^%s*(.-)%s*$", "%1")
         if #name > 0 then
-            local norm, exists = normName(name), false
-            for fn in pairs(Friends) do if normName(fn) == norm then exists = true break end end
-            if not exists then Friends[name] = true; saveFriends(); friendQuery = ""; searchBox.Text = "" end
+            local norm = normName(name)
+            if norm and #norm > 0 then
+                local resolvedName = name
+                for _, onlinePlayer in ipairs(Players:GetPlayers()) do
+                    if normName(onlinePlayer.Name) == norm or normName(onlinePlayer.DisplayName) == norm then
+                        resolvedName = onlinePlayer.Name
+                        break
+                    end
+                end
+                local key = normName(resolvedName)
+                if key and not Friends[key] then
+                    Friends[key] = resolvedName
+                    saveFriends()
+                    friendQuery = ""
+                    searchBox.Text = ""
+                end
+            end
             rebuildFriendLists()
         end
     end)
@@ -1251,12 +1394,22 @@ end
 
 AimPage = function()
     openPage(L("title_aim"), true); Info(L("aim_info")); Section(L("sec_aim_main"))
-    Toggle(L("aim_enable"), S.Aim, function(v) S.Aim = v; if not v then LockedTarget = nil; restoreAutoRotate(); UpdateFOV(S.AimFOV); updateFOVVisual(false, false) end end)
+    Toggle(L("aim_enable"), S.Aim, function(v)
+        S.Aim = v
+        if not v then
+            LockedTarget, HoldActive, lastCamDir = nil, false, nil
+            flickCount, unlockUntil = 0, 0
+            restoreAutoRotate(); UpdateFOV(S.AimFOV); updateFOVVisual(false, false)
+        end
+    end)
     Toggle(L("aim_hold"), S.HoldToAim, function(v) S.HoldToAim = v; if not v then HoldActive = false end end)
     Toggle(L("aim_sticky"), S.StickyTarget, function(v) S.StickyTarget = v end)
     Toggle(L("aim_wallcheck"), S.WallCheck, function(v) S.WallCheck = v; table.clear(VisCache) end)
     Toggle(L("aim_rotate_char"), S.RotateCharacter, function(v) S.RotateCharacter = v; if not v then restoreAutoRotate() end end)
-    Toggle(L("aim_flick"), S.FlickRelease, function(v) S.FlickRelease = v end)
+    Toggle(L("aim_flick"), S.FlickRelease, function(v)
+        S.FlickRelease = v
+        lastCamDir, flickCount, lastFlickTime, unlockUntil = nil, 0, 0, 0
+    end)
     Toggle(L("aim_auto"), S.AutoShoot, function(v) S.AutoShoot = v end)
     Toggle(L("aim_instant"), S.InstantSnap, function(v) S.InstantSnap = v end)
     Toggle(L("aim_smart_fov"), S.SmartFOV, function(v) S.SmartFOV = v; if not v then UpdateFOV(S.AimFOV) end; updateFOVVisual(nil, true) end)
@@ -1417,11 +1570,11 @@ _G.__AD_CLEANUP = function()
     restoreAutoRotate(); stopSpectate(); stopFly()
     pcall(function() VirtualUser:Button1Up(Vector2.zero) end)
     local rig = getLocalRig()
-    if rig then
-        restoreNoClip(rig.char)
-        if rig.hum then clearSpeed(rig.hum); clearJump(rig.hum) end
-    end
-    pcall(function() for k, v in pairs(origLighting) do Lighting[k] = v end end)
+    restoreNoClip(nil)
+    if rig and rig.hum then clearSpeed(rig.hum); clearJump(rig.hum) end
+    S.BrightBoost = false
+    pcall(applyLighting)
+    clearPageConns()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end; table.clear(conns)
     for _, t in ipairs(tasks) do pcall(function() task.cancel(t) end) end; table.clear(tasks)
     table.clear(CharCache); table.clear(VisCache); table.clear(CachedPlayers); table.clear(ESPData); table.clear(themedElements)
